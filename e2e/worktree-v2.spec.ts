@@ -31,17 +31,17 @@ test("runs an isolated worktree through human input, review, lifecycle, and safe
 
     await page.getByRole("button", { name: "运行任务" }).click();
     await expect(page.getByRole("heading", { name: "需要你的确认" })).toBeVisible();
-    await expect(page.getByLabel("AWAITING_INPUT")).toBeVisible();
+    await expect(page.locator(".task-command-header").getByLabel("AWAITING_INPUT")).toBeVisible();
     await page.getByRole("button", { name: "停止运行" }).click();
-    await expect(page.getByLabel("CANCELLED")).toBeVisible();
+    await expect(page.locator(".task-command-header").getByLabel("CANCELLED")).toBeVisible();
     await page.getByRole("button", { name: "创建重试任务" }).click();
     await page.getByRole("button", { name: "运行任务" }).click();
-    await expect(page.getByLabel("AWAITING_INPUT")).toBeVisible();
+    await expect(page.locator(".task-command-header").getByLabel("AWAITING_INPUT")).toBeVisible();
     await expect(page.getByRole("heading", { name: "需要你的确认" })).toBeVisible();
     await page.getByLabel(/Approach/).fill("Use the contained approach");
     await page.getByLabel(/Scope/).fill("Only this task");
     await page.getByRole("button", { name: "继续任务" }).click();
-    await expect(page.getByLabel("REVIEW")).toBeVisible();
+    await expect(page.locator(".task-command-header").getByLabel("REVIEW")).toBeVisible();
     await expect(page.getByText("staged.txt", { exact: true })).toBeVisible();
     await expect(page.getByText("unstaged.txt", { exact: true })).toBeVisible();
     await expect(page.getByText("untracked.txt", { exact: true })).toBeVisible();
@@ -49,9 +49,9 @@ test("runs an isolated worktree through human input, review, lifecycle, and safe
     await expect(page.getByRole("region", { name: "审查变更" }).getByText("任务分支", { exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: "标记为可合并" }).click();
-    await expect(page.getByLabel("MERGE_READY")).toBeVisible();
+    await expect(page.locator(".task-command-header").getByLabel("MERGE_READY")).toBeVisible();
     await page.getByRole("button", { name: "标记完成" }).click();
-    await expect(page.getByLabel("DONE")).toBeVisible();
+    await expect(page.locator(".task-command-header").getByLabel("DONE")).toBeVisible();
 
     const taskId = new URL(page.url()).pathname.split("/").at(-1)!;
     const detail = await page.request.get(`/api/tasks/${taskId}`).then((response) => response.json() as Promise<{ worktree: { worktreePath: string } }>);
@@ -63,7 +63,7 @@ test("runs an isolated worktree through human input, review, lifecycle, and safe
     execFileSync("git", ["clean", "-fd"], { cwd: detail.worktree.worktreePath, stdio: "ignore" });
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "清理 Worktree" }).click();
-    await expect(page.getByLabel("CLEANED")).toBeVisible();
+    await expect(page.locator(".task-command-header").getByLabel("CLEANED")).toBeVisible();
   } finally {
     rmSync(fixture, { recursive: true, force: true, maxRetries: 3 });
   }
@@ -84,9 +84,16 @@ test("失败的 Worktree 任务明确显示恢复与清理入口", async ({ page
     id: "failed-worktree", projectId: "fixture-project", title: "恢复失败的隔离任务", prompt: "展示失败后的安全下一步。", status: "WORKTREE_FAILED",
     run: { id: "run-failed", status: "FAILED", error: "Worktree 创建未完成" }, changedPaths: [], diff: "", review: null, humanInputRequests: [],
     worktree: { status: "CLEANUP_FAILED", projectPath: "C:\\local\\repo", baselineBranch: "main", baselineSha: "abc123", worktreePath: "C:\\local\\repo\\.agentdeck\\worktrees\\failed", taskBranch: "agentdeck/failed", error: "创建中断", cleanupError: "请检查本地改动后重试" },
+    summary: {
+      title: "恢复失败的隔离任务", status: "WORKTREE_FAILED", executionMode: "ISOLATED_WORKTREE",
+      agent: { id: "codex", version: null, availability: null },
+      run: { startedAt: null, finishedAt: null, durationMs: null, status: "FAILED", exitCode: null, error: "Worktree 创建未完成" },
+      changedFileCount: 0,
+      acceptance: { criteria: null, status: "PENDING", note: null, reviewedAt: null },
+    },
   } }));
   await page.goto("/tasks/failed-worktree");
-  await expect(page.getByLabel("WORKTREE_FAILED")).toBeVisible();
+  await expect(page.locator(".task-command-header").getByLabel("WORKTREE_FAILED")).toBeVisible();
   await expect(page.getByText("运行失败：Worktree 创建未完成")).toBeVisible();
   await expect(page.getByRole("button", { name: "清理 Worktree" })).toBeVisible();
   await expect(page.getByText("仅清理无未提交改动的隔离目录")).toBeVisible();

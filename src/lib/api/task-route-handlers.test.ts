@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { AgentAvailability, AgentId, ExecutionMode, HumanInputAction, HumanInputDeliveryStatus, TaskStatus, WorktreeStatus, type Task } from "../domain/types";
+import { AcceptanceStatus, AgentAvailability, AgentId, ExecutionMode, HumanInputAction, HumanInputDeliveryStatus, TaskStatus, WorktreeStatus, type Task } from "../domain/types";
 import { AgentRegistry } from "../agents/agent-registry";
 import {
   createDashboardRouteHandlers,
@@ -16,6 +16,10 @@ function task(overrides: Partial<Task> = {}): Task {
     parentTaskId: null,
     title: "Add task APIs",
     prompt: "Implement the local task APIs.",
+    acceptanceCriteria: null,
+    acceptanceStatus: AcceptanceStatus.PENDING,
+    acceptanceNote: null,
+    acceptanceReviewedAt: null,
     status: TaskStatus.TODO,
     createdAt: new Date("2026-08-10T00:00:00.000Z"),
     updatedAt: new Date("2026-08-10T00:00:00.000Z"),
@@ -71,6 +75,20 @@ describe("task API handlers", () => {
     });
   });
 
+  it("accepts acceptance criteria and normalizes blank criteria", async () => {
+    const handler = createTaskRouteHandlers(new InMemoryTaskApiStore());
+    const response = await handler.POST(new Request("http://localhost/api/tasks", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ projectId: "project-1", title: "验收", prompt: "完成它", acceptanceCriteria: "   " }),
+    }));
+
+    expect(response.status).toBe(201);
+    await expect(response.json()).resolves.toMatchObject({
+      acceptanceCriteria: null,
+      acceptanceStatus: AcceptanceStatus.PENDING,
+    });
+  });
+
   it("rejects task payloads containing execution fields", async () => {
     const response = await createTaskRouteHandlers(new InMemoryTaskApiStore()).POST(
       new Request("http://localhost/api/tasks", {
@@ -110,6 +128,57 @@ describe("task API handlers", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({ id: "task-1" });
+  });
+
+  it("returns a derived run summary with acceptance and saved diff information", async () => {
+    const reviewedAt = new Date("2026-08-11T02:00:00.000Z");
+    const store = new InMemoryTaskApiStore([task({
+      status: TaskStatus.REVIEW,
+      acceptanceCriteria: "变更包含测试",
+      acceptanceStatus: AcceptanceStatus.PASSED,
+      acceptanceNote: "人工验证通过",
+      acceptanceReviewedAt: reviewedAt,
+    })]);
+    Object.assign(store, {
+      findLatestRun: async () => ({
+        id: "run-1", taskId: "task-1", agent: "codex", agentVersion: "0.1.0", agentAvailability: AgentAvailability.AVAILABLE,
+        status: "SUCCEEDED", pid: null, exitCode: 0, error: null, logPath: null,
+        startedAt: new Date("2026-08-11T01:59:00.000Z"), finishedAt: reviewedAt,
+      }),
+      findDiff: async () => ({ changedPaths: ["a.ts", "b.ts"], diff: "saved diff" }),
+    });
+
+    const response = await createTaskDetailRouteHandlers(store).GET(new Request("http://localhost/api/tasks/task-1"), contextFor("task-1"));
+
+    await expect(response.json()).resolves.toMatchObject({
+      summary: {
+        title: "Add task APIs",
+        status: TaskStatus.REVIEW,
+        executionMode: ExecutionMode.CURRENT_WORKSPACE,
+        agent: { id: "codex", version: "0.1.0", availability: AgentAvailability.AVAILABLE },
+        run: { startedAt: "2026-08-11T01:59:00.000Z", finishedAt: "2026-08-11T02:00:00.000Z", durationMs: 60_000, status: "SUCCEEDED", exitCode: 0, error: null },
+        changedFileCount: 2,
+        acceptance: { criteria: "变更包含测试", status: AcceptanceStatus.PASSED, note: "人工验证通过", reviewedAt: "2026-08-11T02:00:00.000Z" },
+      },
+    });
+  });
+
+  it("distinguishes a missing diff record from a saved empty changed-path list in the summary", async () => {
+    const store = new InMemoryTaskApiStore([task({ status: TaskStatus.REVIEW })]);
+    Object.assign(store, {
+      findLatestRun: async () => ({
+        id: "run-1", taskId: "task-1", agent: "codex", status: "SUCCEEDED", pid: null, exitCode: 0, error: null, logPath: null,
+        startedAt: new Date("2026-08-11T01:00:00.000Z"), finishedAt: new Date("2026-08-11T01:01:00.000Z"),
+      }),
+      findDiff: async () => null,
+    });
+
+    const missingResponse = await createTaskDetailRouteHandlers(store).GET(new Request("http://localhost/api/tasks/task-1"), contextFor("task-1"));
+    expect((await missingResponse.json()).summary.changedFileCount).toBeNull();
+
+    Object.assign(store, { findDiff: async () => ({ changedPaths: [], diff: "" }) });
+    const emptyResponse = await createTaskDetailRouteHandlers(store).GET(new Request("http://localhost/api/tasks/task-1"), contextFor("task-1"));
+    expect((await emptyResponse.json()).summary.changedFileCount).toBe(0);
   });
 
   it("creates an isolated task only for a registered Git project", async () => {

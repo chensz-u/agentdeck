@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { AgentRunStatus, HumanInputAction, HumanInputDeliveryStatus, RunInputState, TaskStatus, type AgentRun, type HumanInputAuditEntry, type Task } from "../domain/types";
+import { AcceptanceStatus, AgentRunStatus, HumanInputAction, HumanInputDeliveryStatus, RunInputState, TaskStatus, type AgentRun, type HumanInputAuditEntry, type Task } from "../domain/types";
 import { HumanInputService } from "./human-input-service";
 
 class FakeRepository {
   readonly entries: HumanInputAuditEntry[] = [];
-  readonly task: Task = { id: "task-1", projectId: "project-1", parentTaskId: null, title: "Fixture", prompt: "Work", status: TaskStatus.RUNNING, createdAt: new Date(), updatedAt: new Date() };
+  readonly task: Task = { id: "task-1", projectId: "project-1", parentTaskId: null, title: "Fixture", prompt: "Work", acceptanceCriteria: null, acceptanceStatus: AcceptanceStatus.PENDING, acceptanceNote: null, acceptanceReviewedAt: null, status: TaskStatus.RUNNING, createdAt: new Date(), updatedAt: new Date() };
   readonly run: AgentRun = { id: "run-1", taskId: "task-1", agent: "codex", status: AgentRunStatus.RUNNING, pid: 12, exitCode: null, error: null, logPath: null, threadId: "thread-1", turnId: "turn-1", inputState: RunInputState.IDLE, startedAt: new Date(), finishedAt: null };
 
   async findInputContext(taskId: string, runId: string) { return taskId === this.task.id && runId === this.run.id ? { task: this.task, run: this.run } : null; }

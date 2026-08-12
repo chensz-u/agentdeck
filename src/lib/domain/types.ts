@@ -67,6 +67,12 @@ export enum AgentRunStatus {
   CANCELLED = "CANCELLED",
 }
 
+export enum AcceptanceStatus {
+  PENDING = "PENDING",
+  PASSED = "PASSED",
+  FAILED = "FAILED",
+}
+
 export type Project = {
   id: string;
   name: string;
@@ -84,6 +90,10 @@ export type Task = {
   parentTaskId: string | null;
   title: string;
   prompt: string;
+  acceptanceCriteria: string | null;
+  acceptanceStatus: AcceptanceStatus;
+  acceptanceNote: string | null;
+  acceptanceReviewedAt: Date | null;
   status: TaskStatus;
   executionMode?: ExecutionMode;
   worktreeId?: string | null;

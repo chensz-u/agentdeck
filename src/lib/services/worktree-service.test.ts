@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { ExecutionMode, TaskStatus, WorktreeStatus, type Project, type Task, type Worktree } from "../domain/types";
+import { AcceptanceStatus, ExecutionMode, TaskStatus, WorktreeStatus, type Project, type Task, type Worktree } from "../domain/types";
 import { WorktreeService, type WorktreeRepository } from "./worktree-service";
 
 function git(cwd: string, args: string[]): string {
@@ -33,6 +33,7 @@ function fixtureTask(overrides: Partial<Task> = {}): Task {
     parentTaskId: null,
     title: "Worktree fixture",
     prompt: "Create worktree",
+    acceptanceCriteria: null, acceptanceStatus: AcceptanceStatus.PENDING, acceptanceNote: null, acceptanceReviewedAt: null,
     status: TaskStatus.TODO,
     executionMode: ExecutionMode.ISOLATED_WORKTREE,
     worktreeId: null,

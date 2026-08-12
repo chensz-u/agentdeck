@@ -1,7 +1,12 @@
 import { z } from "zod";
 
-import { HumanInputAction, type AgentRun, type Task } from "../domain/types";
+import { AcceptanceStatus, HumanInputAction, type AgentRun, type Task } from "../domain/types";
 import type { HumanInputSubmission } from "../services/human-input-service";
+import {
+  TaskAcceptanceNotFoundError,
+  TaskAcceptanceNotReadyError,
+  type HumanAcceptanceInput,
+} from "../services/task-acceptance-service";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -15,12 +20,17 @@ export type HumanInputTaskAction = {
 export type MarkMergeReadyTaskAction = { markMergeReady(taskId: string): Promise<void> };
 export type MarkDoneTaskAction = { markDone(taskId: string): Promise<void> };
 export type WorktreeCleanupTaskAction = { cleanup(taskId: string): Promise<void> };
+export type TaskAcceptanceAction = { record(taskId: string, input: HumanAcceptanceInput): Promise<void> };
 
 const stopSchema = z.object({ runId: z.string().trim().min(1) }).strict();
 const humanInputSchema = z.object({
   requestId: z.string().trim().min(1),
   action: z.enum([HumanInputAction.APPROVE, HumanInputAction.REJECT, HumanInputAction.TEXT]),
   answers: z.record(z.string().trim().min(1).max(4_000)).optional(),
+}).strict();
+const acceptanceSchema = z.object({
+  status: z.enum([AcceptanceStatus.PASSED, AcceptanceStatus.FAILED]),
+  note: z.string().max(4_000).refine((value) => value.trim().length > 0, "Acceptance note cannot be blank").optional(),
 }).strict();
 
 export function createTaskRunRouteHandlers(service: RunTaskAction) {
@@ -127,4 +137,32 @@ export function createTaskMarkDoneRouteHandlers(service: MarkDoneTaskAction) {
 
 export function createTaskWorktreeCleanupRouteHandlers(service: WorktreeCleanupTaskAction) {
   return createTaskIdOnlyActionHandlers((taskId) => service.cleanup(taskId), "Unable to clean worktree");
+}
+
+export function createTaskAcceptanceRouteHandlers(service: TaskAcceptanceAction) {
+  return {
+    async POST(request: Request, context: RouteContext): Promise<Response> {
+      let body: unknown;
+      try {
+        body = await request.json();
+      } catch {
+        return Response.json({ error: "Invalid JSON body" }, { status: 400 });
+      }
+      const parsed = acceptanceSchema.safeParse(body);
+      if (!parsed.success) return Response.json({ error: "Invalid acceptance payload" }, { status: 400 });
+      const { id } = await context.params;
+      try {
+        await service.record(id, parsed.data);
+        return new Response(null, { status: 204 });
+      } catch (error) {
+        if (error instanceof TaskAcceptanceNotFoundError) {
+          return Response.json({ error: error.message }, { status: 404 });
+        }
+        if (error instanceof TaskAcceptanceNotReadyError) {
+          return Response.json({ error: error.message }, { status: 409 });
+        }
+        return Response.json({ error: "Unable to record human acceptance" }, { status: 500 });
+      }
+    },
+  };
 }

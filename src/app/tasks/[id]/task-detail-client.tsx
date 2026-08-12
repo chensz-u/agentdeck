@@ -12,6 +12,8 @@ import { TaskActions } from "../../../components/task-actions";
 import { WorktreeCard } from "../../../components/worktree-card";
 import { RunOutputPanel } from "../../../components/run-output-panel";
 import { ConsoleShell } from "../../../components/console-shell";
+import { HumanAcceptanceCard } from "../../../components/human-acceptance-card";
+import { TaskRunSummary, type TaskRunSummaryData } from "../../../components/task-run-summary";
 import { AgentAvailability, AgentId, TaskStatus } from "../../../lib/domain/types";
 
 type TaskDetail = {
@@ -21,6 +23,7 @@ type TaskDetail = {
   review: { changedPaths: string[]; diff: string; commitSummary: string } | null;
   worktree: { status: string; projectPath: string; baselineBranch: string; baselineSha: string; worktreePath: string; taskBranch: string; error: string | null; cleanupError: string | null } | null;
   humanInputRequests: Array<{ requestId: string; deliveryStatus: string; deliveryError: string | null; payload: { kind: "CONFIRMATION" | "QUESTION" | "PERMISSIONS" | null; questions: Array<{ id: string; header: string; question: string; options: string[] }> } | null }>;
+  summary: TaskRunSummaryData;
 };
 
 function agentLabel(agent: string | undefined): string {
@@ -68,11 +71,12 @@ export default function TaskDetailClient({ taskId }: { taskId: string }) {
   return <ConsoleShell projectId={detail.projectId} title={detail.title} meta={detail.worktree?.taskBranch ?? "当前工作区"}>
     <Link className="back-link" href={`/projects/${detail.projectId}`}>← 返回项目工作区</Link>
     <section className="task-command-header"><div><p className="eyebrow">任务详情</p><h1>{detail.title}</h1><p>{detail.prompt}</p></div><div className="task-state"><StatusBadge status={detail.status} /><span>{detail.worktree ? "隔离 Worktree" : "当前工作区"}</span><span>{detail.run?.agentVersion ? `${agentLabel(detail.run.agent ?? detail.agentId)} · ${detail.run.agentVersion}` : agentLabel(detail.run?.agent ?? detail.agentId)}</span></div></section>
+    <TaskRunSummary summary={detail.summary} />
     <TaskActions taskId={detail.id} status={detail.status} runId={detail.run?.id ?? null} hasWorktree={Boolean(detail.worktree)} onChanged={load} onRetry={(id) => router.push(`/tasks/${id}`)} />
     {detail.run?.error && <p className="form-error run-error" role="alert">运行失败：{detail.run.error}</p>}
     <div className="task-panels">
       <div className="task-primary-column"><HumanInputCard taskId={detail.id} requests={detail.humanInputRequests} onSubmitted={load} /><RunOutputPanel events={events} /><DiffViewer changedPaths={detail.review?.changedPaths ?? detail.changedPaths} diff={detail.review?.diff ?? detail.diff} baselineBranch={detail.worktree?.baselineBranch} baselineSha={detail.worktree?.baselineSha} taskBranch={detail.worktree?.taskBranch} commitSummary={detail.review?.commitSummary} /></div>
-      <aside className="task-side-column"><WorktreeCard worktree={detail.worktree} /><EventFeed events={events} /></aside>
+      <aside className="task-side-column"><HumanAcceptanceCard taskId={detail.id} taskStatus={detail.status} acceptance={detail.summary.acceptance} onChanged={load} /><WorktreeCard worktree={detail.worktree} /><EventFeed events={events} /></aside>
     </div>
   </ConsoleShell>;
 }

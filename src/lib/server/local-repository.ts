@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 
 import {
+  AcceptanceStatus,
   AgentAvailability,
   AgentId,
   AgentRunStatus,
@@ -27,7 +28,11 @@ import type { RunLifecycleRepository } from "../services/run-service";
 import type { RegisteredProject } from "../services/project-service";
 
 type StoredProject = Omit<Project, "createdAt" | "updatedAt"> & { createdAt: string; updatedAt: string };
-type StoredTask = Omit<Task, "createdAt" | "updatedAt"> & { createdAt: string; updatedAt: string };
+type StoredTask = Omit<Task, "createdAt" | "updatedAt" | "acceptanceReviewedAt"> & {
+  createdAt: string;
+  updatedAt: string;
+  acceptanceReviewedAt: string | null;
+};
 type StoredRun = Omit<AgentRun, "startedAt" | "finishedAt"> & { startedAt: string; finishedAt: string | null };
 type StoredWorktree = Omit<Worktree, "createdAt" | "cleanupRequestedAt" | "cleanedAt"> & {
   createdAt: string;
@@ -35,6 +40,7 @@ type StoredWorktree = Omit<Worktree, "createdAt" | "cleanupRequestedAt" | "clean
   cleanedAt: string | null;
 };
 type StoredHumanInput = Omit<HumanInputAuditEntry, "createdAt"> & { createdAt: string };
+type CreateStoredTaskInput = Omit<Task, "id" | "createdAt" | "updatedAt" | "acceptanceCriteria" | "acceptanceStatus" | "acceptanceNote" | "acceptanceReviewedAt"> & Partial<Pick<Task, "acceptanceCriteria" | "acceptanceStatus" | "acceptanceNote" | "acceptanceReviewedAt">>;
 type StoredData = {
   projects: StoredProject[];
   tasks: StoredTask[];
@@ -52,7 +58,12 @@ function asProject(project: StoredProject): Project {
 }
 
 function asTask(task: StoredTask): Task {
-  return { ...task, createdAt: new Date(task.createdAt), updatedAt: new Date(task.updatedAt) };
+  return {
+    ...task,
+    createdAt: new Date(task.createdAt),
+    updatedAt: new Date(task.updatedAt),
+    acceptanceReviewedAt: task.acceptanceReviewedAt ? new Date(task.acceptanceReviewedAt) : null,
+  };
 }
 
 function asRun(run: StoredRun): AgentRun {
@@ -152,7 +163,7 @@ export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycle
       .map(asTask);
   }
 
-  async createTask(input: Omit<Task, "id" | "createdAt" | "updatedAt">): Promise<Task> {
+  async createTask(input: CreateStoredTaskInput): Promise<Task> {
     return this.mutate(() => {
       if (!this.data.projects.some((project) => project.id === input.projectId)) {
         throw new Error(`Project ${input.projectId} was not found`);
@@ -160,6 +171,10 @@ export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycle
       const now = new Date().toISOString();
       const task: StoredTask = {
         ...input,
+        acceptanceCriteria: input.acceptanceCriteria ?? null,
+        acceptanceStatus: input.acceptanceStatus ?? AcceptanceStatus.PENDING,
+        acceptanceNote: input.acceptanceNote ?? null,
+        acceptanceReviewedAt: input.acceptanceReviewedAt?.toISOString() ?? null,
         executionMode: input.executionMode ?? ExecutionMode.CURRENT_WORKSPACE,
         worktreeId: input.worktreeId ?? null,
         agentId: input.agentId ?? AgentId.CODEX,
@@ -240,6 +255,20 @@ export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycle
       const task = this.data.tasks.find((candidate) => candidate.id === taskId);
       if (!task) throw new Error(`Task ${taskId} was not found`);
       task.status = transitionTask(task.status, status);
+      task.updatedAt = new Date().toISOString();
+    });
+  }
+
+  async updateTaskAcceptance(
+    taskId: string,
+    update: Pick<Task, "acceptanceStatus" | "acceptanceNote" | "acceptanceReviewedAt">,
+  ): Promise<void> {
+    await this.mutate(() => {
+      const task = this.data.tasks.find((candidate) => candidate.id === taskId);
+      if (!task) throw new Error(`Task ${taskId} was not found`);
+      task.acceptanceStatus = update.acceptanceStatus;
+      task.acceptanceNote = update.acceptanceNote;
+      task.acceptanceReviewedAt = update.acceptanceReviewedAt?.toISOString() ?? null;
       task.updatedAt = new Date().toISOString();
     });
   }
@@ -423,6 +452,10 @@ export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycle
           executionMode: task.executionMode ?? ExecutionMode.CURRENT_WORKSPACE,
           worktreeId: task.worktreeId ?? storedWorktrees.find((worktree) => worktree.taskId === task.id)?.id ?? null,
           agentId: task.agentId ?? AgentId.CODEX,
+          acceptanceCriteria: task.acceptanceCriteria ?? null,
+          acceptanceStatus: task.acceptanceStatus ?? AcceptanceStatus.PENDING,
+          acceptanceNote: task.acceptanceNote ?? null,
+          acceptanceReviewedAt: task.acceptanceReviewedAt ?? null,
         })),
         runs: data.runs.map((run) => ({
           ...run,
@@ -444,6 +477,7 @@ export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycle
         || data.tasks.some((task) => task.executionMode === undefined)
         || data.tasks.some((task) => task.worktreeId === undefined)
         || data.tasks.some((task) => task.agentId === undefined)
+        || data.tasks.some((task) => task.acceptanceCriteria === undefined || task.acceptanceStatus === undefined || task.acceptanceNote === undefined || task.acceptanceReviewedAt === undefined)
         || data.runs.some((run) => run.threadId === undefined || run.turnId === undefined || run.inputState === undefined || run.agentVersion === undefined || run.agentAvailability === undefined)
         || data.humanInputs?.some((input) => input.deliveryStatus === undefined || input.deliveryError === undefined);
       const reconciled = this.reconcileInterruptedWork(loaded);

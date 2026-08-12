@@ -67,6 +67,32 @@ Each run is supervised locally: AgentDeck records its PID, lifecycle result, exi
 
 All cwd values, command vectors, worktree paths, Git operations, app-server thread/turn identifiers, and human-input protocol replies remain server-derived. Output is redacted using the existing credential-shaped event redaction before persistence and streaming. A restart never claims to resume a lost process; the persisted recovery rules described above remain in force.
 
+## Task acceptance and run summary
+
+When creating a task, you may add optional multi-line **acceptance criteria** describing the conditions that should be met before the task is considered ready. The task detail always shows those criteria, the current task and run state, execution mode, Agent/version when available, timing, final run result, saved changed-file count, and the current **human acceptance** record in one read-only run summary.
+
+After a task reaches review or another terminal state, record **Pass** or **Fail** in the human-acceptance card, with an optional explanation. This is an operator review record only: it does not mark the task complete, retry it, commit, merge, push, or change any remote state. A later reviewer can replace either decision; the latest review time and note are retained in local JSON storage.
+
+### Reproducible portfolio evidence
+
+The [90-second demo guide](docs/demo/90-second-demo.md) explains the exact talk track and truthfulness boundaries. The stub-backed Playwright flow validates a real rendered acceptance and run-summary screenshot in its temporary test output without changing tracked files:
+
+```powershell
+npx playwright test e2e/portfolio-evidence.spec.ts
+```
+
+To intentionally refresh the tracked [portfolio screenshot](docs/assets/agentdeck-acceptance-summary.png), opt in for that run only:
+
+```powershell
+$env:AGENTDECK_UPDATE_PORTFOLIO_ASSETS = "1"
+npx playwright test e2e/portfolio-evidence.spec.ts
+Remove-Item Env:AGENTDECK_UPDATE_PORTFOLIO_ASSETS
+```
+
+This evidence uses `AGENTDECK_E2E_STUB=1` and a disposable local Git repository so the browser result is deterministic and does not require a live Codex process. The visible `controlled-e2e` version is deliberate: the image demonstrates the real rendered UI and local persistence/review path, not a model-quality or cloud-execution claim. The stub cannot upload code, and the acceptance action still does not commit, merge, push, or mark the task complete.
+
+Review the reproducibility and implementation directly in the [CI workflow](.github/workflows/ci.yml), [run-summary component](src/components/task-run-summary.tsx), [human-acceptance component](src/components/human-acceptance-card.tsx), and [acceptance service](src/lib/services/task-acceptance-service.ts).
+
 ## Local security boundaries
 
 This MVP deliberately has a narrow local trust boundary:
@@ -82,12 +108,13 @@ This MVP deliberately has a narrow local trust boundary:
 
 1. Run `npm run dev` and open the root page; its browser title is **AgentDeck Focus**.
 2. On **Projects**, register a disposable local Git repository using its absolute path.
-3. Create a task from that project and start it. Confirm that the task becomes `RUNNING` and activity appears without a page refresh.
+3. Create a task from that project, optionally fill in its acceptance criteria, and start it. Confirm that the task becomes `RUNNING` and activity appears without a page refresh.
 4. Stop a running task and confirm it becomes `CANCELLED`; use **Retry task** to create a separate TODO retry.
 5. Run a harmless task that changes a tracked file, then inspect the changed-file list and `git diff --no-color` output when the task reaches `REVIEW`.
 6. Restart the development server and confirm projects, tasks, runs, and event history remain available from the configured local store.
 7. For an isolated Git task, choose **Isolated worktree**, start it, inspect the saved baseline review, mark it merge ready, then verify **Clean worktree** refuses a dirty checkout and succeeds only after you clean it.
-8. With a live app-server-controlled run that asks for input, approve/reject or submit the server-issued short answer; restart the app while a request is pending and confirm it is recorded as failed/recoverable rather than delivered.
+8. On a task in `REVIEW` (or another terminal/review state), use **人工验收** to record either pass or fail and an optional note. Confirm the run summary reflects it after reload; confirm this does not commit, merge, push, or change remote state.
+9. With a live app-server-controlled run that asks for input, approve/reject or submit the server-issued short answer; restart the app while a request is pending and confirm it is recorded as failed/recoverable rather than delivered.
 
 For the automated version of this flow, run:
 
@@ -100,4 +127,4 @@ npx playwright test
 
 ## Prisma status
 
-`prisma/schema.prisma` and the Prisma packages are retained as a future data-model sketch, but Prisma is not active in the current runtime. No Prisma client is generated, no migration or `prisma db push` workflow is run, and `src/lib/db.ts` exports `null`. The application currently persists through the JSON files described above. `DATABASE_URL` in `.env.example` is reserved for an intentional future Prisma migration and is not read by the running app.
+`prisma/schema.prisma` is retained only as a future data-model sketch; Prisma packages are not installed or active in the current runtime. No Prisma client is generated, no migration or `prisma db push` workflow is run, and `src/lib/db.ts` exports `null`. The application currently persists through the JSON files described above. `DATABASE_URL` in `.env.example` is reserved for an intentional future Prisma migration and is not read by the running app.

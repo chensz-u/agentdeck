@@ -10,23 +10,21 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@prisma/client": "6.19.0",
-    "next": "15.5.9",
+    "next": "15.5.23",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "zod": "3.24.1"
   },
   "devDependencies": {
-    "@next/eslint-plugin-next": "15.5.9",
+    "@next/eslint-plugin-next": "15.5.23",
     "@playwright/test": "1.55.1",
     "@types/node": "22.17.2",
     "@types/react": "19.1.12",
     "@types/react-dom": "19.1.9",
     "@typescript-eslint/parser": "8.66.0",
     "eslint": "9.34.0",
-    "prisma": "^6.19.0",
     "tailwindcss": "4.1.13",
     "typescript": "5.9.2",
-    "vitest": "3.2.4"
+    "vitest": "3.2.7"
   }
 }

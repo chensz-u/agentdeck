@@ -30,4 +30,4 @@ This smoke result records CLI availability only. It does not prove that an authe
 
 ## Current persistence note
 
-The Prisma schema and packages remain in the repository, but Prisma is intentionally unused by the running MVP: no client has been generated, no migration/database-push workflow is active, and `src/lib/db.ts` exports `null`. Runtime state currently uses `.agentdeck/data.json` plus `.agentdeck/runs/<run-id>.jsonl` (or the configured `AGENTDECK_DATA_PATH` for the data file). `DATABASE_URL` is therefore only a future-migration placeholder in `.env.example`, not a runtime requirement.
+The Prisma schema remains only as a future design sketch; Prisma packages are intentionally absent from the running MVP. No client has been generated, no migration/database-push workflow is active, and `src/lib/db.ts` exports `null`. Runtime state currently uses `.agentdeck/data.json` plus `.agentdeck/runs/<run-id>.jsonl` (or the configured `AGENTDECK_DATA_PATH` for the data file). `DATABASE_URL` is therefore only a future-migration placeholder in `.env.example`, not a runtime requirement.

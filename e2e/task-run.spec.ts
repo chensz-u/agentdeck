@@ -35,7 +35,7 @@ test("streams a stubbed run, can stop and retry it, then reviews the diff", asyn
     await expect(page.getByRole("link", { name: "返回项目工作区" })).toHaveAttribute("href", projectPath);
 
     await page.getByRole("button", { name: "运行任务" }).click();
-    await expect(page.getByLabel("RUNNING")).toBeVisible();
+    await expect(page.locator(".task-command-header").getByLabel("RUNNING")).toBeVisible();
     await expect(page.getByText("运行任务 1", { exact: true })).toBeVisible();
     await expect(page.getByText("codex/exec", { exact: true })).toBeVisible();
     await expect(page.getByText('{"message":"stubbed activity"}', { exact: true })).toBeVisible();
@@ -44,12 +44,12 @@ test("streams a stubbed run, can stop and retry it, then reviews the diff", asyn
     await page.getByRole("button", { name: "暂停跟随" }).click();
     await expect(page.getByRole("button", { name: "恢复跟随" })).toBeVisible();
     await page.getByRole("button", { name: "停止运行" }).click();
-    await expect(page.getByLabel("CANCELLED")).toBeVisible();
+    await expect(page.locator(".task-command-header").getByLabel("CANCELLED")).toBeVisible();
 
     await page.getByRole("button", { name: "创建重试任务" }).click();
     await expect(page).toHaveURL(/\/tasks\/.+/);
     await page.getByRole("button", { name: "运行任务" }).click();
-    await expect(page.getByLabel("REVIEW")).toBeVisible();
+    await expect(page.locator(".task-command-header").getByLabel("REVIEW")).toBeVisible();
     await expect(page.getByText("note.txt", { exact: true })).toBeVisible();
     await expect(page.getByText("diff --git a/note.txt b/note.txt")).toBeVisible();
   } finally {

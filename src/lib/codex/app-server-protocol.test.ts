@@ -143,7 +143,7 @@ describe("app-server protocol", () => {
 
     const delivery = run.respondToHumanInput({
       requestId: "42", rpcId: 42, kind: "CONFIRMATION", threadId: "thread-1", turnId: "turn-1", prompt: "Approve?",
-    }, { action: HumanInputAction.APPROVE, text: "" });
+    }, { action: HumanInputAction.APPROVE });
 
     expect(transport.messages.at(-1)).toMatchObject({
       jsonrpc: "2.0", id: 42, result: { decision: "accept" },
@@ -158,7 +158,7 @@ describe("app-server protocol", () => {
     let settled = false;
     const delivery = run.respondToHumanInput({
       requestId: "42", rpcId: 42, kind: "CONFIRMATION", threadId: "thread-1", turnId: "turn-1", prompt: "Approve?",
-    }, { action: HumanInputAction.APPROVE, text: "" }).then(() => { settled = true; });
+    }, { action: HumanInputAction.APPROVE }).then(() => { settled = true; });
 
     await Promise.resolve();
     expect(settled).toBe(false);
@@ -175,7 +175,7 @@ describe("app-server protocol", () => {
     const run = await beginAppServerRun(transport, { cwd: "C:\\fixture", prompt: "Do work" });
     const delivery = run.respondToHumanInput({
       requestId: "46", rpcId: 46, kind: "CONFIRMATION", threadId: "thread-1", turnId: "turn-1", prompt: "Approve?",
-    }, { action: HumanInputAction.APPROVE, text: "" });
+    }, { action: HumanInputAction.APPROVE });
 
     run.abortHumanInput(new Error("app-server exited"));
 
@@ -204,14 +204,14 @@ describe("app-server protocol", () => {
 
     const approved = run.respondToHumanInput({
       requestId: "44", rpcId: 44, kind: "PERMISSIONS", threadId: "thread-1", turnId: "turn-1", prompt: "Allow network?", permissions,
-    }, { action: HumanInputAction.APPROVE, text: "" });
+    }, { action: HumanInputAction.APPROVE });
     expect(transport.messages.at(-1)).toMatchObject({ jsonrpc: "2.0", id: 44, result: { permissions } });
     transport.emit({ jsonrpc: "2.0", method: "serverRequest/resolved", params: { requestId: 44, threadId: "thread-1" } });
     await approved;
 
     const rejected = run.respondToHumanInput({
       requestId: "45", rpcId: 45, kind: "PERMISSIONS", threadId: "thread-1", turnId: "turn-1", prompt: "Allow network?", permissions,
-    }, { action: HumanInputAction.REJECT, text: "" });
+    }, { action: HumanInputAction.REJECT });
     expect(transport.messages.at(-1)).toMatchObject({ jsonrpc: "2.0", id: 45, result: { permissions: {} } });
     transport.emit({ jsonrpc: "2.0", method: "serverRequest/resolved", params: { requestId: 45, threadId: "thread-1" } });
     await rejected;

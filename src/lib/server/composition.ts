@@ -12,6 +12,7 @@ import { RunService } from "../services/run-service";
 import { HumanInputService } from "../services/human-input-service";
 import { TaskService } from "../services/task-service";
 import { TaskLifecycleService } from "../services/task-lifecycle-service";
+import { TaskAcceptanceService } from "../services/task-acceptance-service";
 import { WorktreeService } from "../services/worktree-service";
 import { ReviewService } from "../services/review-service";
 import { LocalRepository } from "./local-repository";
@@ -22,6 +23,7 @@ export type ServerComposition = {
   repository: LocalRepository;
   taskService: TaskService;
   taskLifecycleService: TaskLifecycleService;
+  taskAcceptanceService: TaskAcceptanceService;
   runService: RunService;
   worktreeService: WorktreeService;
   reviewService: ReviewService;
@@ -44,10 +46,9 @@ class ControlledE2eAdapter implements CodexAdapter {
   private readonly completions = new Map<string, (result: { exitCode: number }) => void>();
   private readonly isolatedRuns = new Set<string>();
   private readonly runCwds = new Map<string, string>();
-  private launches = 0;
+  private currentWorkspaceLaunches = 0;
 
   async launch(request: CodexRunRequest) {
-    this.launches += 1;
     await request.onOutput?.({ stream: "stdout", text: "受控 Codex 正在执行任务" });
     await request.onEvent({ type: "codex/exec", params: { message: "stubbed activity" } });
     const completed = new Promise<{ exitCode: number }>((resolve) => {
@@ -67,7 +68,10 @@ class ControlledE2eAdapter implements CodexAdapter {
       if (process.env.AGENTDECK_E2E_ASYNC_INPUT === "1") {
         setTimeout(() => { void request.onEvent(humanInputRequest); }, 200);
       } else await request.onEvent(humanInputRequest);
-    } else if (this.launches > 1) setTimeout(() => this.completions.get(request.runId)?.({ exitCode: 0 }), 20);
+    } else {
+      this.currentWorkspaceLaunches += 1;
+      if (this.currentWorkspaceLaunches > 1) setTimeout(() => this.completions.get(request.runId)?.({ exitCode: 0 }), 20);
+    }
     return { pid: 0, completed };
   }
 
@@ -107,6 +111,7 @@ function createServerComposition(): ServerComposition {
     agentRegistry,
     taskService: new TaskService(repository),
     taskLifecycleService: new TaskLifecycleService(repository),
+    taskAcceptanceService: new TaskAcceptanceService({ repository }),
     worktreeService,
     reviewService,
     runService: new RunService({

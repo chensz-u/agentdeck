@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  AcceptanceStatus,
   AgentRunStatus,
   ExecutionMode,
   HumanInputAction,
@@ -40,6 +41,36 @@ afterEach(async () => {
 });
 
 describe("LocalRepository.claimTaskRun", () => {
+  it("migrates missing acceptance fields from older JSON and persists later human acceptance", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "agentdeck-local-repository-"));
+    temporaryDirectories.push(directory);
+    const dataPath = join(directory, "data.json");
+    await writeFile(dataPath, JSON.stringify({
+      projects: [{ id: "project-1", name: "Fixture", path: directory, gitEnabled: true, gitRemote: null, gitBranch: "main", createdAt: "2026-08-10T00:00:00.000Z", updatedAt: "2026-08-10T00:00:00.000Z" }],
+      tasks: [{ id: "task-1", projectId: "project-1", parentTaskId: null, title: "旧任务", prompt: "Work", status: TaskStatus.REVIEW, createdAt: "2026-08-10T00:00:00.000Z", updatedAt: "2026-08-10T00:00:00.000Z" }],
+      runs: [], diffs: {}, worktrees: [], humanInputs: [],
+    }), "utf8");
+
+    const repository = new LocalRepository(dataPath);
+    await expect(repository.findTask("task-1")).resolves.toMatchObject({
+      acceptanceCriteria: null,
+      acceptanceStatus: AcceptanceStatus.PENDING,
+      acceptanceNote: null,
+      acceptanceReviewedAt: null,
+    });
+    await repository.updateTaskAcceptance("task-1", {
+      acceptanceStatus: AcceptanceStatus.PASSED,
+      acceptanceNote: "人工检查通过",
+      acceptanceReviewedAt: new Date("2026-08-11T01:02:03.000Z"),
+    });
+
+    await expect(new LocalRepository(dataPath).findTask("task-1")).resolves.toMatchObject({
+      acceptanceStatus: AcceptanceStatus.PASSED,
+      acceptanceNote: "人工检查通过",
+      acceptanceReviewedAt: new Date("2026-08-11T01:02:03.000Z"),
+    });
+  });
+
   it("allows one concurrent claim and persists one RUNNING run", async () => {
     const directory = await mkdtemp(join(tmpdir(), "agentdeck-local-repository-"));
     temporaryDirectories.push(directory);

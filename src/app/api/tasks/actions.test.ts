@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { AgentRunStatus, HumanInputAction, TaskStatus, type Task } from "../../../lib/domain/types";
+import { AcceptanceStatus, AgentRunStatus, HumanInputAction, TaskStatus, type Task } from "../../../lib/domain/types";
+import { TaskAcceptanceNotFoundError, TaskAcceptanceNotReadyError } from "../../../lib/services/task-acceptance-service";
 import {
   createTaskRetryRouteHandlers,
   createTaskHumanInputRouteHandlers,
@@ -9,6 +10,7 @@ import {
   createTaskMarkMergeReadyRouteHandlers,
   createTaskRunRouteHandlers,
   createTaskStopRouteHandlers,
+  createTaskAcceptanceRouteHandlers,
 } from "../../../lib/api/task-action-handlers";
 
 const context = { params: Promise.resolve({ id: "task-1" }) };
@@ -60,6 +62,7 @@ describe("task action routes", () => {
     const retried: string[] = [];
     const retry: Task = {
       id: "task-2", projectId: "project-1", parentTaskId: "task-1", title: "Retry", prompt: "Retry",
+      acceptanceCriteria: null, acceptanceStatus: AcceptanceStatus.PENDING, acceptanceNote: null, acceptanceReviewedAt: null,
       status: TaskStatus.TODO, createdAt: new Date(), updatedAt: new Date(),
     };
     const handlers = createTaskRetryRouteHandlers({
@@ -142,5 +145,66 @@ describe("task action routes", () => {
     expect((await done.POST(new Request("http://localhost"), context)).status).toBe(204);
     expect((await cleanup.POST(new Request("http://localhost"), context)).status).toBe(204);
     expect(calls).toEqual(["merge:task-1", "done:task-1", "cleanup:task-1"]);
+  });
+
+  it("records only valid explicit human acceptance decisions", async () => {
+    const received: unknown[] = [];
+    const handlers = createTaskAcceptanceRouteHandlers({
+      record: async (taskId, input) => { received.push({ taskId, ...input }); },
+    });
+
+    const accepted = await handlers.POST(new Request("http://localhost", {
+      method: "POST", body: JSON.stringify({ status: AcceptanceStatus.PASSED, note: "人工检查通过" }),
+    }), context);
+    const invalid = await handlers.POST(new Request("http://localhost", {
+      method: "POST", body: JSON.stringify({ status: AcceptanceStatus.PENDING }),
+    }), context);
+
+    expect(accepted.status).toBe(204);
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toEqual({ error: "Invalid acceptance payload" });
+    expect(received).toEqual([{ taskId: "task-1", status: AcceptanceStatus.PASSED, note: "人工检查通过" }]);
+  });
+
+  it("returns clear 404 and conflict responses from human acceptance", async () => {
+    const missing = createTaskAcceptanceRouteHandlers({
+      record: async () => { throw new TaskAcceptanceNotFoundError("task-1"); },
+    });
+    const unavailable = createTaskAcceptanceRouteHandlers({
+      record: async () => { throw new TaskAcceptanceNotReadyError("task-1"); },
+    });
+    const request = () => new Request("http://localhost", {
+      method: "POST", body: JSON.stringify({ status: AcceptanceStatus.FAILED }),
+    });
+
+    const missingResponse = await missing.POST(request(), context);
+    const unavailableResponse = await unavailable.POST(request(), context);
+
+    expect(missingResponse.status).toBe(404);
+    await expect(missingResponse.json()).resolves.toEqual({ error: "Task task-1 was not found" });
+    expect(unavailableResponse.status).toBe(409);
+    await expect(unavailableResponse.json()).resolves.toEqual({ error: "Task task-1 is not ready for human acceptance" });
+  });
+
+  it("rejects malformed JSON before calling the acceptance service", async () => {
+    const handlers = createTaskAcceptanceRouteHandlers({ record: async () => undefined });
+
+    const response = await handlers.POST(new Request("http://localhost", { method: "POST", body: "{" }), context);
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "Invalid JSON body" });
+  });
+
+  it("returns a safe 500 instead of exposing an unexpected persistence error", async () => {
+    const handlers = createTaskAcceptanceRouteHandlers({
+      record: async () => { throw new Error("disk write failed at C:\\secret\\data.json"); },
+    });
+
+    const response = await handlers.POST(new Request("http://localhost", {
+      method: "POST", body: JSON.stringify({ status: AcceptanceStatus.PASSED }),
+    }), context);
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toEqual({ error: "Unable to record human acceptance" });
   });
 });

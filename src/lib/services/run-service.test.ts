@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  AcceptanceStatus,
   AgentRunStatus,
   AgentAvailability,
   AgentId,
@@ -22,6 +23,7 @@ function task(overrides: Partial<Task> = {}): Task {
     parentTaskId: null,
     title: "Implement focus mode",
     prompt: "Add the focus interaction.",
+    acceptanceCriteria: null, acceptanceStatus: AcceptanceStatus.PENDING, acceptanceNote: null, acceptanceReviewedAt: null,
     status: TaskStatus.TODO,
     createdAt: new Date("2026-08-09T12:00:00.000Z"),
     updatedAt: new Date("2026-08-09T12:00:00.000Z"),

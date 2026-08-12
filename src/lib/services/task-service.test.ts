@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  AcceptanceStatus,
   AgentRunStatus,
   ExecutionMode,
   TaskStatus,
@@ -16,6 +17,10 @@ function task(overrides: Partial<Task> = {}): Task {
     parentTaskId: null,
     title: "Implement focus mode",
     prompt: "Add the focus interaction.",
+    acceptanceCriteria: null,
+    acceptanceStatus: AcceptanceStatus.PENDING,
+    acceptanceNote: null,
+    acceptanceReviewedAt: null,
     status: TaskStatus.FAILED,
     createdAt: new Date("2026-01-01T00:00:00.000Z"),
     updatedAt: new Date("2026-01-01T00:00:00.000Z"),
@@ -103,6 +108,30 @@ describe("TaskService.createRetryTask", () => {
     });
 
     expect(created.executionMode).toBe(ExecutionMode.ISOLATED_WORKTREE);
+  });
+
+  it("normalizes acceptance criteria when creating a task and resets acceptance for retries", async () => {
+    const repository = new InMemoryTaskRepository([]);
+    const created = await new TaskService(repository).createTask({
+      projectId: "project-1", title: "验收", prompt: "实现验收", acceptanceCriteria: "  包含测试与说明  ",
+    });
+
+    expect(created).toMatchObject({
+      acceptanceCriteria: "包含测试与说明",
+      acceptanceStatus: AcceptanceStatus.PENDING,
+      acceptanceNote: null,
+      acceptanceReviewedAt: null,
+    });
+    const retry = await new TaskService(repository).createRetryTask(created.id);
+    expect(retry).toMatchObject({ acceptanceCriteria: "包含测试与说明", acceptanceStatus: AcceptanceStatus.PENDING });
+  });
+
+  it("stores blank acceptance criteria as an empty value", async () => {
+    const repository = new InMemoryTaskRepository([]);
+
+    await expect(new TaskService(repository).createTask({
+      projectId: "project-1", title: "验收", prompt: "实现验收", acceptanceCriteria: "   ",
+    })).resolves.toMatchObject({ acceptanceCriteria: null });
   });
 
   it("makes a fresh isolated retry after a worktree failure without reusing worktree metadata", async () => {

@@ -9,6 +9,7 @@ const createTaskSchema = z.object({
   projectId: z.string().trim().min(1),
   title: z.string().trim().min(1),
   prompt: z.string().trim().min(1),
+  acceptanceCriteria: z.string().max(4_000).optional(),
   executionMode: z.nativeEnum(ExecutionMode).default(ExecutionMode.CURRENT_WORKSPACE),
   agentId: z.nativeEnum(AgentId).default(AgentId.CODEX),
 }).strict();
@@ -78,7 +79,7 @@ export function createTaskDetailRouteHandlers(repository: TaskDetailStore, revie
       const run = repository.findLatestRun ? await repository.findLatestRun(task.id) : null;
       const savedReview = run && repository.findDiff ? await repository.findDiff(run.id) : null;
       const worktree = repository.findWorktreeByTaskId ? await repository.findWorktreeByTaskId(task.id) : null;
-      const liveReview = reviewReader && worktree?.status === "READY"
+      const liveReview = !savedReview && reviewReader && worktree?.status === "READY"
         ? await reviewReader.getReview(task.id).catch(() => null)
         : null;
       const review = liveReview ?? (savedReview ? { ...savedReview, commitSummary: "" } : null);
@@ -95,7 +96,37 @@ export function createTaskDetailRouteHandlers(repository: TaskDetailStore, revie
         review: review ? { changedPaths: review.changedPaths, diff: review.diff } : null,
         worktree: worktree ? sanitizeWorktree(worktree) : null,
         humanInputRequests,
+        summary: summarizeTask(task, run, review?.changedPaths ?? null),
       });
+    },
+  };
+}
+
+function summarizeTask(task: Task, run: AgentRun | null, changedPaths: string[] | null) {
+  const durationMs = run?.finishedAt ? run.finishedAt.getTime() - run.startedAt.getTime() : null;
+  return {
+    title: task.title,
+    status: task.status,
+    executionMode: task.executionMode ?? ExecutionMode.CURRENT_WORKSPACE,
+    agent: {
+      id: run?.agent ?? task.agentId ?? AgentId.CODEX,
+      version: run?.agentVersion ?? null,
+      availability: run?.agentAvailability ?? null,
+    },
+    run: run ? {
+      startedAt: run.startedAt,
+      finishedAt: run.finishedAt,
+      durationMs,
+      status: run.status,
+      exitCode: run.exitCode,
+      error: run.error,
+    } : null,
+    changedFileCount: changedPaths?.length ?? null,
+    acceptance: {
+      criteria: task.acceptanceCriteria,
+      status: task.acceptanceStatus,
+      note: task.acceptanceNote,
+      reviewedAt: task.acceptanceReviewedAt,
     },
   };
 }

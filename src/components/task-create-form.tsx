@@ -11,6 +11,7 @@ export type WorkspaceTask = {
   projectId: string;
   title: string;
   prompt: string;
+  acceptanceCriteria: string | null;
   status: TaskStatus;
   executionMode: ExecutionMode;
   agentId?: AgentId;
@@ -24,6 +25,7 @@ export function TaskCreateForm({ projectId, projectIsGitRepository, agents, onCr
 }) {
   const [title, setTitle] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [acceptanceCriteria, setAcceptanceCriteria] = useState("");
   const [executionMode, setExecutionMode] = useState<ExecutionMode>(ExecutionMode.CURRENT_WORKSPACE);
   const [agentId, setAgentId] = useState<AgentId>(AgentId.CODEX);
   const [error, setError] = useState<string | null>(null);
@@ -36,7 +38,7 @@ export function TaskCreateForm({ projectId, projectIsGitRepository, agents, onCr
     const response = await fetch("/api/tasks", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ projectId, title, prompt, executionMode, agentId }),
+      body: JSON.stringify({ projectId, title, prompt, acceptanceCriteria, executionMode, agentId }),
     });
     const body = await response.json() as WorkspaceTask & { error?: string };
     setSubmitting(false);
@@ -46,6 +48,7 @@ export function TaskCreateForm({ projectId, projectIsGitRepository, agents, onCr
     }
     setTitle("");
     setPrompt("");
+    setAcceptanceCriteria("");
     onCreated(body);
   }
 
@@ -58,6 +61,10 @@ export function TaskCreateForm({ projectId, projectIsGitRepository, agents, onCr
       <label>
         任务说明
         <textarea name="task-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} required rows={3} placeholder="说明目标、约束和验收条件。" />
+      </label>
+      <label>
+        验收标准（可选）
+        <textarea name="acceptance-criteria" value={acceptanceCriteria} onChange={(event) => setAcceptanceCriteria(event.target.value)} maxLength={4000} rows={3} placeholder="任务完成前应满足的条件；仅作为人工审查依据。" />
       </label>
       <fieldset className="execution-mode">
         <legend>运行模式</legend>
