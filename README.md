@@ -75,6 +75,8 @@ After a task reaches review or another terminal state, record **Pass** or **Fail
 
 ### Reproducible portfolio evidence
 
+Interview positioning, failure-first stories, and live/replay/static fallbacks are collected in [`docs/interview/portfolio-interview-pack.md`](docs/interview/portfolio-interview-pack.md).
+
 The [90-second demo guide](docs/demo/90-second-demo.md) explains the exact talk track and truthfulness boundaries. The stub-backed Playwright flow validates a real rendered acceptance and run-summary screenshot in its temporary test output without changing tracked files:
 
 ```powershell
