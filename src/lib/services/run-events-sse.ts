@@ -13,13 +13,18 @@ type RouteContext = {
 const encoder = new TextEncoder();
 
 function formatEvent(event: RunEvent): Uint8Array {
-  return encoder.encode(`data: ${JSON.stringify(event)}\n\n`);
+  return encoder.encode(`data: ${JSON.stringify(event)}\nid: ${event.sequence}\n\n`);
 }
 
 /** Creates an SSE handler with injectable dependencies for route-level tests. */
 export function createRunEventsHandler({ store, bus }: RunEventsHandlerOptions) {
-  return async function GET(_request: Request, context: RouteContext): Promise<Response> {
+  return async function GET(request: Request, context: RouteContext): Promise<Response> {
     const { id } = await context.params;
+    const rawCursor = request.headers.get("Last-Event-ID") ?? "0";
+    const after = Number(rawCursor);
+    if (!/^\d+$/.test(rawCursor) || !Number.isSafeInteger(after)) {
+      return Response.json({ error: "Invalid event cursor" }, { status: 400 });
+    }
 
     try {
       assertRunId(id);
@@ -34,7 +39,7 @@ export function createRunEventsHandler({ store, bus }: RunEventsHandlerOptions) 
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         let replaying = true;
-        let lastSentSequence = 0;
+        let lastSentSequence = after;
         const queued: RunEvent[] = [];
         const send = (event: RunEvent) => {
           if (event.sequence > lastSentSequence) {
@@ -52,7 +57,7 @@ export function createRunEventsHandler({ store, bus }: RunEventsHandlerOptions) 
         });
 
         try {
-          const replayed = await store.replay(id);
+          const replayed = await store.replay(id, after);
           [...replayed, ...queued]
             .sort((left, right) => left.sequence - right.sequence)
             .forEach(send);

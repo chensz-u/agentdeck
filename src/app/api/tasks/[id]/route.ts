@@ -1,6 +1,6 @@
 import { createTaskDetailRouteHandlers } from "../../../../lib/api/task-route-handlers";
-import { serverComposition } from "../../../../lib/server/composition";
+import { onRequest, type ServerComposition } from "../../../../lib/server/composition";
 
-const handlers = createTaskDetailRouteHandlers(serverComposition.repository, serverComposition.reviewService);
+const handlers = (app: ServerComposition) => createTaskDetailRouteHandlers(app.repository, app.reviewService);
 
-export const GET = handlers.GET;
+export const GET = onRequest(app => handlers(app).GET);

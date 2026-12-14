@@ -10,8 +10,15 @@ import { RunEventStore } from "../../../../../lib/services/run-event-store";
 import { createRunEventsHandler } from "../../../../../lib/services/run-events-sse";
 
 const temporaryDirectories: string[] = [];
+const stores: RunEventStore[] = [];
+function createStore(directory: string, bus?: RunEventBus) {
+  const store = new RunEventStore({runsDirectory: directory, bus});
+  stores.push(store);
+  return store;
+}
 
 afterEach(async () => {
+  for (const store of stores.splice(0)) store.close?.();
   await Promise.all(
     temporaryDirectories.splice(0).map((directory) =>
       rm(directory, { recursive: true, force: true }),
@@ -20,10 +27,29 @@ afterEach(async () => {
 });
 
 describe("GET /api/runs/[id]/events", () => {
+  it("resumes after Last-Event-ID and streams only newer records with their ids", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "agentdeck-resume-"));
+    temporaryDirectories.push(directory);
+    const bus = new RunEventBus();
+    const store = createStore(directory,bus);
+    const handler = createRunEventsHandler({ store, bus });
+    const context = {params: Promise.resolve({id:"run-123"})};
+    const request = (id: string) => new Request("http://localhost/api/runs/run-123/events", {headers: {"Last-Event-ID": id}});
+    for (let i=0;i<3;i++) await store.append("run-123",{type:"run/log",params:{i}});
+    const response=await handler(request("2"),context);
+    const reader=response.body!.getReader();
+    const frame=async () => new TextDecoder().decode((await reader.read()).value);
+    expect(await frame()).toMatch(/"sequence":3.*\nid: 3\n\n/);
+    await store.append("run-123",{type:"run/log",params:{}});
+    expect(await frame()).toMatch(/"sequence":4.*\nid: 4\n\n/);
+    await reader.cancel();
+    expect((await handler(request("-3"),context)).status).toBe(400);
+  });
+
   it("replays persisted events as read-only SSE frames", async () => {
     const directory = await mkdtemp(join(tmpdir(), "agentdeck-sse-"));
     temporaryDirectories.push(directory);
-    const store = new RunEventStore({ runsDirectory: directory });
+    const store = createStore(directory);
     await store.append("run-123", { type: "run/started", params: { source: "test" } });
     const handler = createRunEventsHandler({ store, bus: new RunEventBus() });
 
@@ -44,7 +70,7 @@ describe("GET /api/runs/[id]/events", () => {
     const directory = await mkdtemp(join(tmpdir(), "agentdeck-sse-"));
     temporaryDirectories.push(directory);
     const bus = new RunEventBus();
-    const store = new RunEventStore({ runsDirectory: directory });
+    const store = createStore(directory);
     let liveDeliveries = 0;
     const subscribe = bus.subscribe.bind(bus);
     vi.spyOn(bus, "subscribe").mockImplementation((runId, subscriber) =>

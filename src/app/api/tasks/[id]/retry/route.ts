@@ -1,6 +1,6 @@
 import { createTaskRetryRouteHandlers } from "../../../../../lib/api/task-action-handlers";
-import { serverComposition } from "../../../../../lib/server/composition";
+import { onRequest, type ServerComposition } from "../../../../../lib/server/composition";
 
-const handlers = createTaskRetryRouteHandlers(serverComposition.taskService);
+const handlers = (app: ServerComposition) => createTaskRetryRouteHandlers(app.taskService);
 
-export const POST = handlers.POST;
+export const POST = onRequest(app => handlers(app).POST);

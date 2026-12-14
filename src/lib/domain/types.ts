@@ -1,5 +1,6 @@
 export enum TaskStatus {
   TODO = "TODO",
+  QUEUED = "QUEUED",
   CREATING_WORKTREE = "CREATING_WORKTREE",
   RUNNING = "RUNNING",
   AWAITING_INPUT = "AWAITING_INPUT",
@@ -95,6 +96,8 @@ export type Task = {
   acceptanceNote: string | null;
   acceptanceReviewedAt: Date | null;
   status: TaskStatus;
+  queueOrder?: number;
+  launchError?: string;
   executionMode?: ExecutionMode;
   worktreeId?: string | null;
   agentId?: AgentId;

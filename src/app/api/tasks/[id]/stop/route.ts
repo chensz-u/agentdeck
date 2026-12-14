@@ -1,8 +1,8 @@
 import { createTaskStopRouteHandlers } from "../../../../../lib/api/task-action-handlers";
-import { serverComposition } from "../../../../../lib/server/composition";
+import { onRequest, type ServerComposition } from "../../../../../lib/server/composition";
 
-const handlers = createTaskStopRouteHandlers({
-  stop: (taskId, runId) => serverComposition.runService.stopTask(taskId, runId),
+const handlers = (app: ServerComposition) => createTaskStopRouteHandlers({
+  stop: (taskId, runId) => app.runService.stopTask(taskId, runId),
 });
 
-export const POST = handlers.POST;
+export const POST = onRequest(app => handlers(app).POST);

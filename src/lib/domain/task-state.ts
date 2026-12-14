@@ -1,7 +1,8 @@
 import { TaskStatus } from "./types";
 
 const legalTransitions: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {
-  [TaskStatus.TODO]: [TaskStatus.RUNNING, TaskStatus.CREATING_WORKTREE],
+  [TaskStatus.TODO]: [TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.CREATING_WORKTREE],
+  [TaskStatus.QUEUED]: [TaskStatus.RUNNING, TaskStatus.CREATING_WORKTREE, TaskStatus.CANCELLED, TaskStatus.FAILED],
   [TaskStatus.CREATING_WORKTREE]: [
     TaskStatus.RUNNING,
     TaskStatus.WORKTREE_FAILED,

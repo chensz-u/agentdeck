@@ -17,6 +17,22 @@ export default function ProjectWorkspacePage() {
   const [agents, setAgents] = useState<AgentDescriptor[]>([]);
   const [missing, setMissing] = useState(false);
 
+  const hasActiveTasks = tasks.some((task) => ["QUEUED", "CREATING_WORKTREE", "RUNNING", "AWAITING_INPUT"].includes(task.status));
+  useEffect(() => {
+    if (!hasActiveTasks) return;
+    const controller = new AbortController();
+    const timer = window.setInterval(async () => {
+      try {
+        const response = await fetch(`/api/tasks?projectId=${encodeURIComponent(id)}`, { signal: controller.signal });
+        if (!response.ok) throw new Error("Unable to refresh tasks");
+        setTasks(await response.json() as WorkspaceTask[]);
+      } catch (error) {
+        if (!controller.signal.aborted) console.error(error);
+      }
+    }, 2500);
+    return () => { window.clearInterval(timer); controller.abort(); };
+  }, [hasActiveTasks, id]);
+
   useEffect(() => {
     void Promise.all([fetch(`/api/projects/${id}`), fetch(`/api/tasks?projectId=${encodeURIComponent(id)}`), fetch("/api/agents")])
       .then(async ([projectResponse, tasksResponse, agentsResponse]) => {

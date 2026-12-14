@@ -23,11 +23,11 @@ export function TaskActions({ taskId, status, runId, hasWorktree, onChanged, onR
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function request(path: string, body?: unknown): Promise<Response> {
+  async function request(path: string, body?: unknown, method = "POST"): Promise<Response> {
     setPending(true); setError(null);
     try {
-      const response = await fetch(path, body === undefined ? { method: "POST" } : {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      const response = await fetch(path, body === undefined ? { method } : {
+        method, headers: { "content-type": "application/json" }, body: JSON.stringify(body),
       });
       if (!response.ok) {
         const result = await response.json() as { error?: string };
@@ -43,6 +43,10 @@ export function TaskActions({ taskId, status, runId, hasWorktree, onChanged, onR
   const confirmCleanup = () => window.confirm("仅当 Worktree 没有未提交改动时才能清理。确认继续检查并清理吗？");
   return <section className="task-actions" aria-label="任务操作">
     {status === TaskStatus.TODO && <button disabled={pending} onClick={() => void request(`/api/tasks/${taskId}/run`).then(onChanged).catch(() => undefined)}>{pending ? "正在启动…" : "运行任务"}</button>}
+    {status === TaskStatus.QUEUED && <>
+      <button className="secondary-button" disabled={pending} onClick={() => void request(`/api/tasks/${taskId}/run`, undefined, "DELETE").then(onChanged).catch(() => undefined)}>{pending ? "正在取消…" : "取消排队"}</button>
+      <span className="muted">有空闲名额且工作区可用时会自动启动。</span>
+    </>}
     {[TaskStatus.RUNNING, TaskStatus.AWAITING_INPUT].includes(status) && runId && <button className="secondary-button" disabled={pending} onClick={() => void request(`/api/tasks/${taskId}/stop`, { runId }).then(onChanged).catch(() => undefined)}>{pending ? "正在停止…" : "停止运行"}</button>}
     {[TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.REVIEW, TaskStatus.WORKTREE_FAILED].includes(status) && <button className="secondary-button" disabled={pending} onClick={() => void request(`/api/tasks/${taskId}/retry`).then(async (response) => onRetry((await response.json() as { id: string }).id)).catch(() => undefined)}>{pending ? "正在重试…" : "创建重试任务"}</button>}
     {status === TaskStatus.REVIEW && <button disabled={pending} onClick={() => void request(`/api/tasks/${taskId}/merge-ready`).then(onChanged).catch(() => undefined)}>{pending ? "正在更新…" : "标记为可合并"}</button>}

@@ -41,6 +41,20 @@ test("streams a stubbed run, can stop and retry it, then reviews the diff", asyn
     await expect(page.getByText('{"message":"stubbed activity"}', { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "运行输出" })).toBeVisible();
     await expect(page.getByText("受控 Codex 正在执行任务", { exact: true })).toBeVisible();
+    const queuedTask = await page.request.post("/api/tasks", {
+      data: { projectId: projectPath.split("/").at(-1), title: "Same workspace", prompt: "Wait for a slot." },
+    });
+    expect(queuedTask.status()).toBe(201);
+    const { id } = await queuedTask.json();
+    const queued = await page.request.post(`/api/tasks/${id}/run`);
+    expect(queued.status()).toBe(202);
+    const queuePage = await page.context().newPage();
+    await queuePage.goto("/");
+    await queuePage.getByRole("link", { name: "Same workspace" }).click();
+    await expect(queuePage.locator(".task-command-header").getByLabel("QUEUED")).toBeVisible();
+    await queuePage.getByRole("button", { name: "取消排队" }).click();
+    await expect(queuePage.locator(".task-command-header").getByLabel("CANCELLED")).toBeVisible();
+    await queuePage.close();
     await page.getByRole("button", { name: "暂停跟随" }).click();
     await expect(page.getByRole("button", { name: "恢复跟随" })).toBeVisible();
     await page.getByRole("button", { name: "停止运行" }).click();

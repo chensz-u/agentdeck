@@ -1,4 +1,4 @@
 import { createAgentRouteHandlers } from "../../../lib/api/agent-route-handlers";
-import { serverComposition } from "../../../lib/server/composition";
+import { onRequest } from "../../../lib/server/composition";
 
-export const GET = createAgentRouteHandlers(serverComposition.agentRegistry).GET;
+export const GET = onRequest(app => createAgentRouteHandlers(app.agentRegistry).GET);

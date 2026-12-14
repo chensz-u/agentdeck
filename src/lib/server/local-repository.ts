@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import type { DatabaseSync } from "node:sqlite";
+import { RunEventStore, type EmitRunEvent } from "../services/run-event-store";
+import type { RunEventBus } from "../services/run-event-bus";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -102,9 +104,19 @@ export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycle
   private data: StoredData;
   private writeQueue: Promise<void> = Promise.resolve();
 
-  constructor(filePath = join(process.cwd(), ".agentdeck", "data.json")) {
+  readonly events: RunEventStore;
+  private revision = 0;
+
+  constructor(filePath = join(process.cwd(), ".agentdeck", "data.json"), bus?: RunEventBus) {
     this.filePath = filePath;
-    this.data = this.load();
+    const siblingLogs = join(dirname(filePath), "runs");
+    this.events = new RunEventStore({
+      databasePath: filePath + ".sqlite",
+      runsDirectory: existsSync(siblingLogs) ? siblingLogs : join(process.cwd(), ".agentdeck", "runs"),
+      keepOpen: Boolean(bus),
+      bus,
+    });
+    this.data = this.events.transaction((db, emit) => this.load(db, emit));
   }
 
   async createProject(input: Omit<RegisteredProject, "id">): Promise<RegisteredProject> {
@@ -163,6 +175,40 @@ export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycle
       .map(asTask);
   }
 
+  async enqueueTask(taskId: string): Promise<void> {
+    await this.mutate(() => {
+      const task = this.data.tasks.find((item) => item.id === taskId);
+      if (!task) throw new Error(`Task ${taskId} was not found`);
+      task.status = transitionTask(task.status, TaskStatus.QUEUED);
+      task.queueOrder = this.data.tasks.reduce((last, item) => Math.max(last, item.queueOrder ?? 0), 0) + 1;
+      task.updatedAt = new Date().toISOString();
+    });
+  }
+
+  async cancelQueuedTask(taskId: string): Promise<void> {
+    await this.mutate(() => {
+      const task = this.data.tasks.find((item) => item.id === taskId);
+      if (!task || task.status !== TaskStatus.QUEUED) throw new Error("任务已不在队列中，请刷新后查看");
+      task.status = transitionTask(task.status, TaskStatus.CANCELLED);
+      delete task.queueOrder;
+      task.updatedAt = new Date().toISOString();
+    });
+  }
+
+  // A launch can fail before a run exists (e.g. missing agent or worktree setup).
+  async recordLaunchError(taskId: string, message: string): Promise<void> {
+    await this.mutate(() => {
+      const task = this.data.tasks.find((item) => item.id === taskId);
+      if (!task) throw new Error(`Task ${taskId} was not found`);
+      if (task.status === TaskStatus.QUEUED) task.status = TaskStatus.FAILED;
+      else if (task.status === TaskStatus.CREATING_WORKTREE) task.status = TaskStatus.WORKTREE_FAILED;
+      else if (task.status !== TaskStatus.WORKTREE_FAILED) return;
+      task.launchError = message;
+      delete task.queueOrder;
+      task.updatedAt = new Date().toISOString();
+    });
+  }
+
   async createTask(input: CreateStoredTaskInput): Promise<Task> {
     return this.mutate(() => {
       if (!this.data.projects.some((project) => project.id === input.projectId)) {
@@ -198,12 +244,12 @@ export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycle
   async claimTaskRun(
     taskId: string,
     input: Omit<AgentRun, "id" | "startedAt" | "finishedAt" | "taskId">,
-  ): Promise<{ run: AgentRun; task: Task; project: Project }> {
-    return this.mutate(() => {
+  ): Promise<{ run: AgentRun; task: Task; project: Project; startedRecorded: true }> {
+    return this.mutate((emit) => {
       const task = this.data.tasks.find((candidate) => candidate.id === taskId);
       if (!task) throw new Error(`Task ${taskId} was not found`);
       const isolatedLaunch = task.executionMode === ExecutionMode.ISOLATED_WORKTREE;
-      if (task.status !== TaskStatus.TODO && !(isolatedLaunch && task.status === TaskStatus.CREATING_WORKTREE)) {
+      if (task.status !== TaskStatus.TODO && task.status !== TaskStatus.QUEUED && !(isolatedLaunch && task.status === TaskStatus.CREATING_WORKTREE)) {
         throw new Error(`Task ${taskId} is not ready to run`);
       }
       if (isolatedLaunch && (!task.worktreeId || !this.data.worktrees.some((worktree) => worktree.id === task.worktreeId && worktree.status === WorktreeStatus.READY))) {
@@ -225,10 +271,12 @@ export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycle
         startedAt: now,
         finishedAt: null,
       };
+      delete task.queueOrder;
       task.status = TaskStatus.RUNNING;
       task.updatedAt = now;
       this.data.runs.push(run);
-      return { run: asRun(run), task: asTask(task), project: asProject(project) };
+      emit(run.id, {type: "run/started", params: { taskId }});
+      return { run: asRun(run), task: asTask(task), project: asProject(project), startedRecorded: true as const };
     });
   }
 
@@ -247,6 +295,23 @@ export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycle
       };
       this.data.runs.push(run);
       return asRun(run);
+    });
+  }
+
+  async finishRun(
+    runId: string,
+    taskStatus: TaskStatus,
+    update: Pick<AgentRun, "status" | "exitCode" | "error"> & {finishedAt: Date},
+  ): Promise<void> {
+    await this.mutate((emit) => {
+      const run = this.data.runs.find(item => item.id === runId);
+      const task = this.data.tasks.find(item => item.id === run?.taskId);
+      if (!task || !run || run.status !== AgentRunStatus.RUNNING) throw new Error("Run is not active");
+      task.status = transitionTask(task.status, taskStatus);
+      task.updatedAt = update.finishedAt.toISOString();
+      Object.assign(run, update, {finishedAt: task.updatedAt});
+      const { status, exitCode, error } = update;
+      emit(runId, {type: "run/finished", params: {status, exitCode, error}});
     });
   }
 
@@ -273,7 +338,7 @@ export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycle
     });
   }
 
-  /** Atomically reserves a TODO isolated task before its Git worktree is created. */
+  /** Reserve an isolated task before creating its Git worktree. */
   async claimTaskWorktree(taskId: string): Promise<{ task: Task; project: Project }> {
     return this.mutate(() => {
       const task = this.data.tasks.find((candidate) => candidate.id === taskId);
@@ -281,9 +346,10 @@ export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycle
       if (task.executionMode !== ExecutionMode.ISOLATED_WORKTREE) {
         throw new Error(`Task ${taskId} is not configured for an isolated worktree`);
       }
-      if (task.status !== TaskStatus.TODO) throw new Error(`Task ${taskId} is not ready to create a worktree`);
+      if (task.status !== TaskStatus.TODO && task.status !== TaskStatus.QUEUED) throw new Error(`Task ${taskId} is not ready to create a worktree`);
       const project = this.data.projects.find((candidate) => candidate.id === task.projectId);
       if (!project) throw new Error(`Project ${task.projectId} was not found`);
+      delete task.queueOrder;
       task.status = TaskStatus.CREATING_WORKTREE;
       task.updatedAt = new Date().toISOString();
       return { task: asTask(task), project: asProject(project) };
@@ -435,10 +501,12 @@ export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycle
     });
   }
 
-  private load(): StoredData {
-    if (!existsSync(this.filePath)) return emptyData();
+  private load(db: DatabaseSync, emit: EmitRunEvent): StoredData {
+    const saved = db.prepare("SELECT revision, data FROM task_state WHERE id = 1").get();
+    this.revision = Number(saved?.revision ?? 0);
+    if (!saved && !existsSync(this.filePath)) return emptyData();
     try {
-      const value: unknown = JSON.parse(readFileSync(this.filePath, "utf8"));
+      const value: unknown = JSON.parse(saved ? String(saved.data) : readFileSync(this.filePath, "utf8"));
       if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("not an object");
       const data = value as Partial<StoredData>;
       if (!Array.isArray(data.projects) || !Array.isArray(data.tasks) || !Array.isArray(data.runs) || !data.diffs) {
@@ -480,8 +548,12 @@ export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycle
         || data.tasks.some((task) => task.acceptanceCriteria === undefined || task.acceptanceStatus === undefined || task.acceptanceNote === undefined || task.acceptanceReviewedAt === undefined)
         || data.runs.some((run) => run.threadId === undefined || run.turnId === undefined || run.inputState === undefined || run.agentVersion === undefined || run.agentAvailability === undefined)
         || data.humanInputs?.some((input) => input.deliveryStatus === undefined || input.deliveryError === undefined);
+      const interrupted = loaded.runs.filter(run => run.status === AgentRunStatus.RUNNING);
       const reconciled = this.reconcileInterruptedWork(loaded);
-      if (migrated || reconciled) this.writeSynchronously(loaded);
+      if (!saved || migrated || reconciled) this.save(db, loaded);
+      for (const run of interrupted) {
+        emit(run.id, {type: "run/finished", params: {status: run.status, exitCode: run.exitCode, error: run.error}});
+      }
       return loaded;
     } catch (error) {
       throw new Error(`Unable to read AgentDeck local storage at ${this.filePath}: ${error instanceof Error ? error.message : String(error)}`);
@@ -566,25 +638,34 @@ export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycle
     return true;
   }
 
-  private writeSynchronously(data: StoredData): void {
-    mkdirSync(dirname(this.filePath), { recursive: true });
-    const temporaryPath = `${this.filePath}.${randomUUID()}.tmp`;
-    writeFileSync(temporaryPath, JSON.stringify(data), "utf8");
-    renameSync(temporaryPath, this.filePath);
+  private save(db: DatabaseSync, data: StoredData): void {
+    const updated = db.prepare(`
+      INSERT INTO task_state(id,revision,data) VALUES (1,1,?)
+      ON CONFLICT(id) DO UPDATE SET revision=revision+1,data=excluded.data WHERE revision=?
+    `).run(JSON.stringify(data), this.revision);
+    if (!updated.changes) throw new Error("Local state changed in another AgentDeck instance. Restart to reload it.");
+    this.revision++;
   }
 
-  private async mutate<T>(mutation: () => T): Promise<T> {
-    let result!: T;
-    const write = this.writeQueue.then(async () => {
-      result = mutation();
-      await mkdir(dirname(this.filePath), { recursive: true });
-      const temporaryPath = `${this.filePath}.${randomUUID()}.tmp`;
-      await writeFile(temporaryPath, JSON.stringify(this.data), "utf8");
-      await rename(temporaryPath, this.filePath);
+  private async mutate<T>(mutation: (emit: EmitRunEvent) => T): Promise<T> {
+    const write = this.writeQueue.then(() => {
+      const previous = this.data;
+      const revision = this.revision;
+      this.data = structuredClone(previous);
+      try {
+        return this.events.transaction((db, emit) => {
+          const result = mutation(emit);
+          this.save(db, this.data);
+          return result;
+        });
+      } catch (error) {
+        this.data = previous;
+        this.revision = revision;
+        throw error;
+      }
     });
-    this.writeQueue = write.catch(() => undefined);
-    await write;
-    return result;
+    this.writeQueue = write.then(() => undefined, () => undefined);
+    return write;
   }
 }
 

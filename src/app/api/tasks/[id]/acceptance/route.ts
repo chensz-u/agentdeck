@@ -1,6 +1,6 @@
 import { createTaskAcceptanceRouteHandlers } from "../../../../../lib/api/task-action-handlers";
-import { serverComposition } from "../../../../../lib/server/composition";
+import { onRequest, type ServerComposition } from "../../../../../lib/server/composition";
 
-const handlers = createTaskAcceptanceRouteHandlers(serverComposition.taskAcceptanceService);
+const handlers = (app: ServerComposition) => createTaskAcceptanceRouteHandlers(app.taskAcceptanceService);
 
-export const POST = handlers.POST;
+export const POST = onRequest(app => handlers(app).POST);

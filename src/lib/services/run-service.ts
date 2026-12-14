@@ -12,7 +12,11 @@ export interface RunLifecycleRepository {
   claimTaskRun(
     taskId: string,
     input: Omit<AgentRun, "id" | "startedAt" | "finishedAt" | "taskId">,
-  ): Promise<{ run: AgentRun; task: Task; project: Project }>;
+  ): Promise<{ run: AgentRun; task: Task; project: Project; startedRecorded?: boolean }>;
+  finishRun?(
+    runId: string, taskStatus: TaskStatus,
+    update: Pick<AgentRun, "status" | "exitCode" | "error"> & {finishedAt: Date},
+  ): Promise<void>;
   createRun(input: Omit<AgentRun, "id" | "startedAt" | "finishedAt">): Promise<AgentRun>;
   updateTaskStatus(taskId: string, status: TaskStatus): Promise<void>;
   updateRun(
@@ -76,6 +80,7 @@ export class RunService {
   async launch(taskId: string): Promise<AgentRun> {
     const initial = await this.options.repository.findTaskWithProject(taskId);
     if (!initial) throw new Error(`Task ${taskId} was not found`);
+    const agent = this.options.agentRegistry?.requireAvailable(initial.task.agentId ?? AgentId.CODEX);
     let isolatedWorktreePath: string | null = null;
     if (initial.task.executionMode === ExecutionMode.ISOLATED_WORKTREE) {
       if (!this.options.repository.claimTaskWorktree || !this.options.worktrees) {
@@ -89,7 +94,6 @@ export class RunService {
         throw error;
       }
     }
-    const agent = this.options.agentRegistry?.requireAvailable(initial.task.agentId ?? AgentId.CODEX);
     const context = await this.options.repository.claimTaskRun(taskId, {
       agent: agent?.id ?? initial.task.agentId ?? AgentId.CODEX,
       agentVersion: agent?.version ?? null,
@@ -98,10 +102,12 @@ export class RunService {
       pid: null,
       exitCode: null,
       error: null,
-      logPath: `.agentdeck/runs/${taskId}.jsonl`,
+      logPath: "sqlite:run-events",
     });
     const { run } = context;
-    await this.options.events.append(run.id, { type: "run/started", params: { taskId } });
+    if (!context.startedRecorded) {
+      await this.options.events.append(run.id, { type: "run/started", params: { taskId } });
+    }
 
     try {
       const handle = await this.options.adapter.launch({
@@ -207,18 +213,21 @@ export class RunService {
       }
     }
 
-    await this.options.repository.updateRun(run.id, {
-      status: runStatus,
-      exitCode: result.exitCode,
-      error,
-      finishedAt,
-    });
-    await this.options.repository.updateTaskStatus(run.taskId, taskStatus);
-    await this.options.events.append(run.id, {
-      type: "run/finished",
-      params: { status: runStatus, exitCode: result.exitCode, error },
-    });
-    this.active.delete(run.id);
+    const terminal = { status: runStatus, exitCode: result.exitCode, error };
+    try {
+      if (this.options.repository.finishRun) {
+        await this.options.repository.finishRun(run.id, taskStatus, { ...terminal, finishedAt });
+      } else {
+        await this.options.repository.updateRun(run.id, { ...terminal, finishedAt });
+        await this.options.repository.updateTaskStatus(run.taskId, taskStatus);
+        await this.options.events.append(run.id, { type: "run/finished", params: terminal });
+      }
+      // The local store returns detached objects. Keep synchronous launch failures
+      // consistent with the persisted terminal state returned by the detail API.
+      Object.assign(run, terminal, { finishedAt });
+    } finally {
+      this.active.delete(run.id);
+    }
   }
 
   private requireReviewService(): RunReviewLifecycle {

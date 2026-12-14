@@ -222,6 +222,18 @@ describe("task API handlers", () => {
     expect(JSON.stringify(body)).not.toContain("secret-thread");
   });
 
+  it("reports queue order and counts tasks blocked on input against the configured limit", async () => {
+    const response = await createDashboardRouteHandlers(new InMemoryTaskApiStore([
+      task({ id: "second", status: TaskStatus.QUEUED, title: "Second", queueOrder: 2 }),
+      task({ id: "interactive", status: TaskStatus.AWAITING_INPUT }),
+      task({ id: "first", status: TaskStatus.QUEUED, title: "First", queueOrder: 1 }),
+      task({ id: "starting", status: TaskStatus.CREATING_WORKTREE }),
+    ]), 2).GET();
+    expect((await response.json()).queue).toEqual({
+      active: 2, limit: 2, waiting: [{ id: "first", title: "First" }, { id: "second", title: "Second" }],
+    });
+  });
+
   it("reports counts grouped by task status", async () => {
     const response = await createDashboardRouteHandlers(new InMemoryTaskApiStore([
       task({ id: "todo", status: TaskStatus.TODO }),
@@ -233,10 +245,11 @@ describe("task API handlers", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
       counts: {
-        TODO: 1, CREATING_WORKTREE: 0, RUNNING: 1, AWAITING_INPUT: 0,
+        TODO: 1, QUEUED: 0, CREATING_WORKTREE: 0, RUNNING: 1, AWAITING_INPUT: 0,
         REVIEW: 1, MERGE_READY: 0, DONE: 0, CLEANED: 0, FAILED: 1,
         WORKTREE_FAILED: 0, CANCELLED: 0,
       },
+      queue: { active: 1, limit: 3, waiting: [] },
     });
   });
 });

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { AcceptanceStatus, HumanInputAction, type AgentRun, type Task } from "../domain/types";
+import { AcceptanceStatus, HumanInputAction, TaskStatus, type AgentRun, type Task } from "../domain/types";
 import type { HumanInputSubmission } from "../services/human-input-service";
 import {
   TaskAcceptanceNotFoundError,
@@ -10,7 +10,10 @@ import {
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-export type RunTaskAction = { launch(taskId: string): Promise<unknown> };
+export type RunTaskAction = {
+  launch(taskId: string): Promise<{ id: string } | { taskId: string; status: string }>;
+  cancelQueued?(taskId: string): Promise<void>;
+};
 export type StopTaskAction = { stop(taskId: string, runId: string): Promise<void> };
 export type RetryTaskAction = { createRetryTask(taskId: string): Promise<Task> };
 export type HumanInputTaskAction = {
@@ -38,12 +41,24 @@ export function createTaskRunRouteHandlers(service: RunTaskAction) {
     async POST(_request: Request, context: RouteContext): Promise<Response> {
       const { id } = await context.params;
       try {
-        return Response.json(await service.launch(id), { status: 201 });
+        const result = await service.launch(id);
+        const queued = "status" in result && result.status === TaskStatus.QUEUED;
+        return Response.json(result, { status: queued ? 202 : 201 });
       } catch (error) {
         return Response.json(
           { error: error instanceof Error ? error.message : "Unable to start task" },
           { status: 400 },
         );
+      }
+    },
+    async DELETE(_request: Request, context: RouteContext): Promise<Response> {
+      const { id } = await context.params;
+      if (!service.cancelQueued) return new Response(null, { status: 405 });
+      try {
+        await service.cancelQueued(id);
+        return new Response(null, { status: 204 });
+      } catch (error) {
+        return Response.json({ error: error instanceof Error ? error.message : "Unable to cancel task" }, { status: 409 });
       }
     },
   };

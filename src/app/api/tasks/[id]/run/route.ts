@@ -1,6 +1,10 @@
 import { createTaskRunRouteHandlers } from "../../../../../lib/api/task-action-handlers";
-import { serverComposition } from "../../../../../lib/server/composition";
+import { onRequest, type ServerComposition } from "../../../../../lib/server/composition";
 
-const handlers = createTaskRunRouteHandlers(serverComposition.runService);
+const handlers = (app: ServerComposition) => createTaskRunRouteHandlers({
+  launch: (id) => app.scheduler.launch(id),
+  cancelQueued: (id) => app.scheduler.cancelQueued(id),
+});
 
-export const POST = handlers.POST;
+export const POST = onRequest(app => handlers(app).POST);
+export const DELETE = onRequest(app => handlers(app).DELETE);

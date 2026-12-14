@@ -1,5 +1,6 @@
-import { appendFile, mkdir, readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { dirname, join, resolve } from "node:path";
 
 import type { RunEventBus } from "./run-event-bus";
 
@@ -16,6 +17,8 @@ export type RunEvent = RunEventInput & {
 
 type RunEventStoreOptions = {
   runsDirectory?: string;
+  databasePath?: string;
+  keepOpen?: boolean;
   now?: () => Date;
   bus?: Pick<RunEventBus, "publish">;
 };
@@ -60,63 +63,121 @@ export function assertRunId(runId: string): void {
   }
 }
 
-/** JSONL-backed event history. The file path is always derived from a validated run id. */
+export type EmitRunEvent = (runId: string, input: RunEventInput) => RunEvent;
+
+/** A single SQLite transaction can change the run state and record its boundary event. */
 export class RunEventStore {
   private readonly runsDirectory: string;
-  private readonly now: () => Date;
-  private readonly bus?: Pick<RunEventBus, "publish">;
-  private readonly appendQueues = new Map<string, Promise<unknown>>();
+  private readonly path: string;
+  private connection?: DatabaseSync;
 
-  constructor(options: RunEventStoreOptions = {}) {
-    this.runsDirectory = resolve(
-      options.runsDirectory ?? join(process.cwd(), ".agentdeck", "runs"),
-    );
-    this.now = options.now ?? (() => new Date());
-    this.bus = options.bus;
+  constructor(private readonly options: RunEventStoreOptions = {}) {
+    this.runsDirectory = resolve(options.runsDirectory ?? join(process.cwd(), ".agentdeck", "runs"));
+    this.path = options.databasePath ?? join(this.runsDirectory, "events.sqlite");
   }
 
-  async append(runId: string, input: RunEventInput): Promise<RunEvent> {
-    assertRunId(runId);
-    const previous = this.appendQueues.get(runId) ?? Promise.resolve();
-    const next = previous.then(() => this.appendRecord(runId, input));
-    this.appendQueues.set(runId, next.catch(() => undefined));
-    return next;
+  close(): void {
+    this.connection?.close();
+    this.connection = undefined;
   }
 
-  async replay(runId: string): Promise<RunEvent[]> {
-    assertRunId(runId);
+  private open(): DatabaseSync {
+    if (this.connection) return this.connection;
+    mkdirSync(dirname(this.path), { recursive: true });
+    const db = new DatabaseSync(this.path);
     try {
-      const contents = await readFile(this.eventPath(runId), "utf8");
-      return contents
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line) as RunEvent)
-        .sort((left, right) => left.sequence - right.sequence);
-    } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        return [];
-      }
+      db.exec(`
+        PRAGMA busy_timeout=5000;
+        PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=FULL;
+        CREATE TABLE IF NOT EXISTS task_state (
+          id INTEGER PRIMARY KEY CHECK(id = 1), revision INTEGER NOT NULL, data TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS run_events (
+          run_id TEXT NOT NULL, sequence INTEGER NOT NULL CHECK(sequence > 0),
+          occurred_at TEXT NOT NULL, type TEXT NOT NULL, params TEXT NOT NULL,
+          PRIMARY KEY (run_id, sequence)
+        ) WITHOUT ROWID;
+      `);
+      this.connection = db;
+      return db;
+    } catch (error) {
+      db.close();
       throw error;
     }
   }
 
-  private eventPath(runId: string): string {
-    return join(this.runsDirectory, `${runId}.jsonl`);
+  // Legacy files remain untouched. A failed import rolls back the whole run.
+  private lastSequence(db: DatabaseSync, runId: string): number {
+    const row = db.prepare(
+      "SELECT sequence FROM run_events WHERE run_id=? ORDER BY sequence DESC LIMIT 1",
+    ).get(runId);
+    if (row) return Number(row.sequence);
+    const file = join(this.runsDirectory, runId + ".jsonl");
+    if (!existsSync(file)) return 0;
+    const insert = db.prepare("INSERT INTO run_events VALUES (?, ?, ?, ?, ?)");
+    let last = 0;
+    for (const line of readFileSync(file, "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      const ev: RunEvent = JSON.parse(line);
+      if (ev.runId !== runId || !Number.isSafeInteger(ev.sequence) || ev.sequence <= 0
+        || typeof ev.type !== "string" || typeof ev.occurredAt !== "string") {
+        throw new Error("Invalid legacy event for " + runId);
+      }
+      insert.run(runId, ev.sequence, ev.occurredAt, ev.type, JSON.stringify(redact(ev.params ?? null)));
+      last = Math.max(last, ev.sequence);
+    }
+    return last;
   }
 
-  private async appendRecord(runId: string, input: RunEventInput): Promise<RunEvent> {
-    const previous = await this.replay(runId);
-    const event: RunEvent = {
-      sequence: (previous.at(-1)?.sequence ?? 0) + 1,
-      occurredAt: this.now().toISOString(),
-      runId,
-      type: input.type,
-      params: redact(input.params),
-    };
+  transaction<T>(action: (db: DatabaseSync, emit: EmitRunEvent) => T): T {
+    const db = this.open();
+    const changes: RunEvent[] = [];
+    let result: T;
+    try {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        result = action(db, (runId, input) => {
+          assertRunId(runId);
+          const event: RunEvent = {
+            sequence: this.lastSequence(db, runId) + 1,
+            occurredAt: (this.options.now?.() ?? new Date()).toISOString(),
+            runId, type: input.type, params: redact(input.params ?? null),
+          };
+          db.prepare("INSERT INTO run_events VALUES (?, ?, ?, ?, ?)").run(
+            runId, event.sequence, event.occurredAt, event.type, JSON.stringify(event.params),
+          );
+          changes.push(event);
+          return event;
+        });
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    } finally {
+      if (this.options.keepOpen === false) this.close();
+    }
+    for (const event of changes) this.options.bus?.publish(event);
+    return result;
+  }
 
-    await mkdir(this.runsDirectory, { recursive: true });
-    await appendFile(this.eventPath(runId), `${JSON.stringify(event)}\n`, "utf8");
-    this.bus?.publish(event);
-    return event;
+  async append(runId: string, input: RunEventInput): Promise<RunEvent> {
+    return this.transaction((_db, emit) => emit(runId, input));
+  }
+
+  async replay(runId: string, after = 0): Promise<RunEvent[]> {
+    assertRunId(runId);
+    if (!Number.isSafeInteger(after) || after < 0) throw new TypeError("Invalid event cursor");
+    return this.transaction((db) => {
+      this.lastSequence(db, runId);
+      return db.prepare(`
+        SELECT sequence, occurred_at, type, params FROM run_events
+        WHERE run_id=? AND sequence>? ORDER BY sequence
+      `).all(runId, after).map(row => ({
+        sequence: Number(row.sequence), occurredAt: String(row.occurred_at), runId,
+        type: String(row.type), params: JSON.parse(String(row.params)),
+      }));
+    });
   }
 }

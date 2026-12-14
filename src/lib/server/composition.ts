@@ -9,6 +9,7 @@ import { GitService } from "../services/git-service";
 import { RunEventBus } from "../services/run-event-bus";
 import { RunEventStore } from "../services/run-event-store";
 import { RunService } from "../services/run-service";
+import { RunScheduler } from "../services/run-scheduler";
 import { HumanInputService } from "../services/human-input-service";
 import { TaskService } from "../services/task-service";
 import { TaskLifecycleService } from "../services/task-lifecycle-service";
@@ -25,6 +26,7 @@ export type ServerComposition = {
   taskLifecycleService: TaskLifecycleService;
   taskAcceptanceService: TaskAcceptanceService;
   runService: RunService;
+  scheduler: RunScheduler;
   worktreeService: WorktreeService;
   reviewService: ReviewService;
   humanInputService: HumanInputService;
@@ -94,9 +96,9 @@ class ControlledE2eAdapter implements CodexAdapter {
 }
 
 function createServerComposition(): ServerComposition {
-  const repository = new LocalRepository(process.env.AGENTDECK_DATA_PATH || undefined);
   const runEventBus = new RunEventBus();
-  const runEventStore = new RunEventStore({ bus: runEventBus });
+  const repository = new LocalRepository(process.env.AGENTDECK_DATA_PATH || undefined, runEventBus);
+  const runEventStore = repository.events;
   const adapter: CodexAdapter = process.env.AGENTDECK_E2E_STUB === "1"
     ? new ControlledE2eAdapter()
     : new FallbackCodexAdapter(new AppServerAdapter(), new ExecFallbackAdapter());
@@ -106,6 +108,20 @@ function createServerComposition(): ServerComposition {
     : detectCodex() });
   const worktreeService = new WorktreeService({ repository });
   const reviewService = new ReviewService({ repository });
+  const runService = new RunService({
+    repository,
+    adapter,
+    events: runEventStore,
+    git: new GitService(),
+    humanInput: humanInputService,
+    worktrees: worktreeService,
+    reviewService,
+    agentRegistry,
+  });
+  const scheduler = new RunScheduler(repository, runService, Number(process.env.AGENTDECK_MAX_CONCURRENCY || 3));
+  if (process.env.NEXT_PHASE !== "phase-production-build") {
+    void scheduler.restore().catch((error) => console.error("Cannot resume the AgentDeck queue", error));
+  }
   return {
     repository,
     agentRegistry,
@@ -114,16 +130,8 @@ function createServerComposition(): ServerComposition {
     taskAcceptanceService: new TaskAcceptanceService({ repository }),
     worktreeService,
     reviewService,
-    runService: new RunService({
-      repository,
-      adapter,
-      events: runEventStore,
-      git: new GitService(),
-      humanInput: humanInputService,
-      worktrees: worktreeService,
-      reviewService,
-      agentRegistry,
-    }),
+    runService,
+    scheduler,
     humanInputService,
     runEventBus,
     runEventStore,
@@ -132,5 +140,13 @@ function createServerComposition(): ServerComposition {
 
 const globalForAgentDeck = globalThis as typeof globalThis & { agentDeckComposition?: ServerComposition };
 
-export const serverComposition = globalForAgentDeck.agentDeckComposition ?? createServerComposition();
-globalForAgentDeck.agentDeckComposition = serverComposition;
+export function getServerComposition(): ServerComposition {
+  return globalForAgentDeck.agentDeckComposition ??= createServerComposition();
+}
+
+// Next imports every route during builds. Open local storage only on the running server.
+export function onRequest<Args extends unknown[], Result>(
+  select: (app: ServerComposition) => (...args: Args) => Result,
+) {
+  return (...args: Args) => select(getServerComposition())(...args);
+}

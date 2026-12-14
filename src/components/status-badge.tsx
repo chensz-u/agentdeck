@@ -2,6 +2,7 @@ import { TaskStatus } from "../lib/domain/types";
 
 const labels: Record<TaskStatus, string> = {
   [TaskStatus.TODO]: "待启动",
+  [TaskStatus.QUEUED]: "排队中",
   [TaskStatus.CREATING_WORKTREE]: "创建 Worktree 中",
   [TaskStatus.RUNNING]: "运行中",
   [TaskStatus.AWAITING_INPUT]: "等待人工输入",

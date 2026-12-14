@@ -179,14 +179,20 @@ function sanitizeHumanPayload(payload: unknown): unknown {
   };
 }
 
-export function createDashboardRouteHandlers(repository: Pick<TaskApiStore, "listTasks">) {
+export function createDashboardRouteHandlers(repository: Pick<TaskApiStore, "listTasks">, limit = 3) {
   return {
     async GET(): Promise<Response> {
       const counts = Object.fromEntries(
         Object.values(TaskStatus).map((status) => [status, 0]),
       ) as Record<TaskStatus, number>;
-      for (const task of await repository.listTasks()) counts[task.status] += 1;
-      return Response.json({ counts });
+      const tasks = await repository.listTasks();
+      for (const task of tasks) counts[task.status] += 1;
+      const waiting = tasks
+        .filter((task) => task.status === TaskStatus.QUEUED)
+        .sort((a, b) => (a.queueOrder ?? 0) - (b.queueOrder ?? 0))
+        .map(({ id, title }) => ({ id, title }));
+      const active = counts.RUNNING + counts.AWAITING_INPUT + counts.CREATING_WORKTREE;
+      return Response.json({ counts, queue: { active, limit, waiting } });
     },
   };
 }

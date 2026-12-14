@@ -104,6 +104,18 @@ describe("LocalRepository.claimTaskRun", () => {
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
     await expect(repository.findTask(task.id)).resolves.toMatchObject({ status: TaskStatus.RUNNING });
+    const run = await repository.findLatestRun(task.id);
+    const finish = {status:AgentRunStatus.SUCCEEDED, exitCode:0, error:null, finishedAt:new Date()};
+    repository.events.transaction(db => db.exec(`CREATE TRIGGER block_finish BEFORE INSERT ON run_events
+      WHEN NEW.type='run/finished' BEGIN SELECT RAISE(ABORT, 'event write failed'); END;`));
+    await expect(repository.finishRun(run!.id, TaskStatus.REVIEW, finish)).rejects.toThrow("event write failed");
+    expect((await repository.findLatestRun(task.id))?.status).toBe(AgentRunStatus.RUNNING);
+    expect((await repository.findTask(task.id))?.status).toBe(TaskStatus.RUNNING);
+    repository.events.transaction(db => db.exec("DROP TRIGGER block_finish"));
+    await repository.finishRun(run!.id, TaskStatus.REVIEW, finish);
+    const restored = new LocalRepository(join(directory, "data.json"));
+    expect((await restored.findTask(task.id))?.status).toBe(TaskStatus.REVIEW);
+    expect((await restored.events.replay(run!.id)).map(e => e.type)).toEqual(["run/started","run/finished"]);
   });
 
   it("fails persisted RUNNING work on restart so the task can be retried", async () => {
@@ -134,6 +146,9 @@ describe("LocalRepository.claimTaskRun", () => {
 
     const restarted = new LocalRepository(dataPath);
     const reopened = new LocalRepository(dataPath);
+    const history = await reopened.events.replay(run.id);
+    expect(history.map(event => event.type)).toEqual(["run/started", "run/finished"]);
+    expect(history[1].params).toMatchObject({status:AgentRunStatus.FAILED});
 
     await expect(restarted.findTask(task.id)).resolves.toMatchObject({ status: TaskStatus.FAILED });
     await expect(reopened.findLatestRun(task.id)).resolves.toMatchObject({

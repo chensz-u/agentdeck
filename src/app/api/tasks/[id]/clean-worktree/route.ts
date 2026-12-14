@@ -1,4 +1,4 @@
 import { createTaskWorktreeCleanupRouteHandlers } from "../../../../../lib/api/task-action-handlers";
-import { serverComposition } from "../../../../../lib/server/composition";
+import { onRequest } from "../../../../../lib/server/composition";
 
-export const POST = createTaskWorktreeCleanupRouteHandlers(serverComposition.worktreeService).POST;
+export const POST = onRequest(app => createTaskWorktreeCleanupRouteHandlers(app.worktreeService).POST);

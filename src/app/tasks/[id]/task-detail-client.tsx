@@ -17,6 +17,7 @@ import { TaskRunSummary, type TaskRunSummaryData } from "../../../components/tas
 import { AgentAvailability, AgentId, TaskStatus } from "../../../lib/domain/types";
 
 type TaskDetail = {
+  launchError?: string;
   id: string; projectId: string; title: string; prompt: string; status: TaskStatus; agentId?: AgentId;
   run: { id: string; status: string; error: string | null; agent?: string; agentVersion?: string | null; agentAvailability?: AgentAvailability } | null;
   changedPaths: string[]; diff: string;
@@ -51,14 +52,24 @@ export default function TaskDetailClient({ taskId }: { taskId: string }) {
 
   useEffect(() => { void load().catch(() => setMissing(true)); }, [load]);
 
+  // Queued tasks have no run ID to subscribe to until a slot becomes available.
+  useEffect(() => {
+    if (detail?.status !== TaskStatus.QUEUED && detail?.status !== TaskStatus.CREATING_WORKTREE) return;
+    const timer = window.setInterval(() => void load().catch(() => setMissing(true)), 1500);
+    return () => window.clearInterval(timer);
+  }, [detail?.status, load]);
+
   useEffect(() => {
     const runId = detail?.run?.id;
     if (!runId) return;
     setEvents([]);
+    let lastSequence = 0;
     const source = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events`);
     const receive = (message: MessageEvent<string>) => {
       const event = JSON.parse(message.data) as ActivityEvent;
-      setEvents((current) => current.some((item) => item.sequence === event.sequence) ? current : [...current, event]);
+      if (event.sequence <= lastSequence) return;
+      lastSequence = event.sequence;
+      setEvents((current) => [...current, event]);
       if (event.type === "run/finished" || event.type === "human-input/requested") void load();
     };
     source.onmessage = receive;
@@ -74,6 +85,7 @@ export default function TaskDetailClient({ taskId }: { taskId: string }) {
     <TaskRunSummary summary={detail.summary} />
     <TaskActions taskId={detail.id} status={detail.status} runId={detail.run?.id ?? null} hasWorktree={Boolean(detail.worktree)} onChanged={load} onRetry={(id) => router.push(`/tasks/${id}`)} />
     {detail.run?.error && <p className="form-error run-error" role="alert">运行失败：{detail.run.error}</p>}
+    {detail.launchError && <p className="form-error run-error" role="alert">启动失败：{detail.launchError}</p>}
     <div className="task-panels">
       <div className="task-primary-column"><HumanInputCard taskId={detail.id} requests={detail.humanInputRequests} onSubmitted={load} /><RunOutputPanel events={events} /><DiffViewer changedPaths={detail.review?.changedPaths ?? detail.changedPaths} diff={detail.review?.diff ?? detail.diff} baselineBranch={detail.worktree?.baselineBranch} baselineSha={detail.worktree?.baselineSha} taskBranch={detail.worktree?.taskBranch} commitSummary={detail.review?.commitSummary} /></div>
       <aside className="task-side-column"><HumanAcceptanceCard taskId={detail.id} taskStatus={detail.status} acceptance={detail.summary.acceptance} onChanged={load} /><WorktreeCard worktree={detail.worktree} /><EventFeed events={events} /></aside>

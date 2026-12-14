@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -288,7 +288,8 @@ describe("WorktreeService", () => {
       cleanupError: expect.stringContaining(`Worktree was removed but branch ${worktree.taskBranch} could not be deleted`),
     });
 
-    rmSync(lockPath, { force: true });
+    unlinkSync(lockPath);
+    expect(existsSync(lockPath)).toBe(false);
     await service.cleanup("task-1");
 
     expect(repository.worktree).toMatchObject({ status: WorktreeStatus.CLEANED });

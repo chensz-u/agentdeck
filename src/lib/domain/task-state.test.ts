@@ -4,6 +4,14 @@ import { TaskStatus } from "./types";
 import { canTransitionTask, transitionTask } from "./task-state";
 
 describe("task state transitions", () => {
+  it("only allows idle tasks to enter the queue and permits cancellation before launch", () => {
+    expect(canTransitionTask(TaskStatus.TODO, TaskStatus.QUEUED)).toBe(true);
+    expect(canTransitionTask(TaskStatus.RUNNING, TaskStatus.QUEUED)).toBe(false);
+    expect(canTransitionTask(TaskStatus.QUEUED, TaskStatus.CANCELLED)).toBe(true);
+    expect(canTransitionTask(TaskStatus.QUEUED, TaskStatus.RUNNING)).toBe(true);
+    expect(canTransitionTask(TaskStatus.QUEUED, TaskStatus.CREATING_WORKTREE)).toBe(true);
+  });
+
   it("allows each legal transition", () => {
     expect(canTransitionTask(TaskStatus.TODO, TaskStatus.RUNNING)).toBe(true);
     expect(canTransitionTask(TaskStatus.RUNNING, TaskStatus.REVIEW)).toBe(true);

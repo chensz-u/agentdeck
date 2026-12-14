@@ -16,6 +16,19 @@ import {
 const context = { params: Promise.resolve({ id: "task-1" }) };
 
 describe("task action routes", () => {
+  it("returns accepted for a queued task and allows cancelling before a run exists", async () => {
+    const cancelled: string[] = [];
+    const handlers = createTaskRunRouteHandlers({
+      launch: async (taskId) => ({ taskId, status: "QUEUED" }),
+      cancelQueued: async (taskId) => { cancelled.push(taskId); },
+    });
+    const response = await handlers.POST(new Request("http://localhost"), context);
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual({ taskId: "task-1", status: "QUEUED" });
+    expect((await handlers.DELETE(new Request("http://localhost"), context)).status).toBe(204);
+    expect(cancelled).toEqual(["task-1"]);
+  });
+
   it("starts the task named by the route parameter", async () => {
     const launched: string[] = [];
     const handlers = createTaskRunRouteHandlers({
