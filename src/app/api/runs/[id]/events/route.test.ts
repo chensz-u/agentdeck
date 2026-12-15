@@ -27,6 +27,29 @@ afterEach(async () => {
 });
 
 describe("GET /api/runs/[id]/events", () => {
+  it("closes an aborted connection and lets a new reader resume from the last delivered frame", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "agentdeck-resume-"));
+    temporaryDirectories.push(directory);
+    const bus = new RunEventBus();
+    const store = createStore(directory, bus);
+    const handler = createRunEventsHandler({ store, bus });
+    const context = { params: Promise.resolve({ id: "run-123" }) };
+    const url = "http://localhost/api/runs/run-123/events";
+    const controller = new AbortController();
+    await store.append("run-123", { type: "run/started", params: {} });
+    const first = await handler(new Request(url, { signal: controller.signal }), context);
+    const reader = first.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain("id: 1\n");
+    controller.abort();
+    await store.append("run-123", { type: "run/finished", params: {} });
+    expect((await reader.read()).done).toBe(true);
+
+    const resumed = await handler(new Request(url, { headers: { "Last-Event-ID": "1" } }), context);
+    const resumedReader = resumed.body!.getReader();
+    expect(new TextDecoder().decode((await resumedReader.read()).value)).toMatch(/run\/finished.*\nid: 2\n\n/);
+    await resumedReader.cancel();
+  });
+
   it("resumes after Last-Event-ID and streams only newer records with their ids", async () => {
     const directory = await mkdtemp(join(tmpdir(), "agentdeck-resume-"));
     temporaryDirectories.push(directory);

@@ -4,8 +4,10 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CodexAdapter, CodexRunCompletion, CodexRunRequest } from "../codex/codex-adapter";
-import { AgentRunStatus, ExecutionMode, TaskStatus, type Task } from "../domain/types";
+import { AgentRunStatus, ExecutionMode, HumanInputDeliveryStatus, RunInputState, TaskStatus, type Task } from "../domain/types";
 import { LocalRepository } from "../server/local-repository";
+import { HumanInputService } from "./human-input-service";
+import { RunEventBus } from "./run-event-bus";
 import { RunService } from "./run-service";
 import { RunScheduler } from "./run-scheduler";
 import { TaskService } from "./task-service";
@@ -38,6 +40,7 @@ const directories: string[] = [];
 const repositories: LocalRepository[] = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const repo of repositories.splice(0)) repo.events.close();
   for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true });
 });
@@ -45,12 +48,14 @@ afterEach(async () => {
 async function fixture(limit = 3, existingPath?: string) {
   const path = existingPath ?? join(await mkdtemp(join(tmpdir(), "agentdeck-scheduler-")), "data.json");
   if (!existingPath) directories.push(dirname(path));
-  const repository = new LocalRepository(path);
+  const bus = new RunEventBus();
+  const repository = new LocalRepository(path, bus);
   repositories.push(repository);
   const tasks = new TaskService(repository);
   const adapter = new ControlledAdapter();
+  const humanInput = new HumanInputService({ repository, adapter });
   const runs = new RunService({
-    repository, adapter, events: repository.events,
+    repository, adapter, events: repository.events, humanInput,
     git: { getChangedPaths: async () => [], getDiff: async () => "" },
     worktrees: { create: async () => { throw new Error("worktree setup failed"); } },
   });
@@ -62,10 +67,80 @@ async function fixture(limit = 3, existingPath?: string) {
   async function waitForStatus(task: Task, status: TaskStatus) {
     await vi.waitFor(async () => expect((await repository.findTask(task.id))?.status).toBe(status));
   }
-  return { path, tasks, create, repository, adapter, scheduler, runs, waitForStatus };
+  return { path, tasks, create, repository, adapter, scheduler, runs, waitForStatus, bus, humanInput };
 }
 
 describe("durable run scheduling", () => {
+  it("keeps a committed finish visible to other subscribers and starts the next task when one listener throws", async () => {
+    const { create, scheduler, repository, adapter, runs, bus, waitForStatus } = await fixture(1);
+    const first = await create("first");
+    const next = await create("next");
+    await scheduler.launch(first.id);
+    const runId = (await repository.findLatestRun(first.id))!.id;
+    const delivered: string[] = [];
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const disconnect = new Error("stream disconnected");
+    bus.subscribe(runId, () => { throw disconnect; });
+    bus.subscribe(runId, (event) => delivered.push(event.type));
+
+    adapter.finish(runId);
+    await runs.waitForCompletion(runId);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(runId), disconnect);
+    expect(delivered).toEqual(["run/finished"]);
+    expect((await repository.findTask(first.id))?.status).toBe(TaskStatus.REVIEW);
+    expect((await repository.events.replay(runId, 1)).map(event => event.type)).toEqual(delivered);
+    await scheduler.launch(next.id);
+    await waitForStatus(next, TaskStatus.RUNNING);
+    adapter.finish((await repository.findLatestRun(next.id))!.id);
+    await waitForStatus(next, TaskStatus.REVIEW);
+  });
+
+  it("does not retry a queued launch in a loop if the database cannot record its failure", async () => {
+    const { create, scheduler, repository, adapter, waitForStatus } = await fixture(1);
+    const task = await create("blocked");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const conflict = new Error("Local state changed");
+    vi.spyOn(repository, "claimTaskRun").mockRejectedValueOnce(conflict);
+    vi.spyOn(repository, "recordLaunchError").mockRejectedValueOnce(conflict);
+
+    await expect(scheduler.launch(task.id)).rejects.toThrow("Local state changed");
+    await vi.waitFor(() => expect(log).toHaveBeenCalledWith("Queue processing failed", conflict));
+    expect((await repository.findTask(task.id))?.status).toBe(TaskStatus.QUEUED);
+    expect(adapter.starts).toEqual([]);
+    await scheduler.restore();
+    await waitForStatus(task, TaskStatus.RUNNING);
+    adapter.finish((await repository.findLatestRun(task.id))!.id);
+    await waitForStatus(task, TaskStatus.REVIEW);
+  });
+
+  it("fails a clean process exit with an unanswered question and releases the shared workspace", async () => {
+    const { create, scheduler, repository, adapter, runs, humanInput, waitForStatus } = await fixture();
+    const first = await create("first", "repo");
+    const next = await create("next", "repo");
+    await scheduler.launch(first.id);
+    const runId = (await repository.findLatestRun(first.id))!.id;
+    await humanInput.recordRequest({
+      taskId: first.id, runId,
+      request: { requestId: "input-1", rpcId: 1, kind: "CONFIRMATION", threadId: "thread", turnId: "turn", prompt: "Continue?" },
+    });
+    expect((await scheduler.launch(next.id)).status).toBe(TaskStatus.QUEUED);
+
+    adapter.finish(runId, 0);
+    await runs.waitForCompletion(runId);
+    expect((await repository.findTask(first.id))?.status).toBe(TaskStatus.FAILED);
+    expect(await repository.findLatestRun(first.id)).toMatchObject({
+      status: AgentRunStatus.FAILED, exitCode: 0, inputState: RunInputState.IDLE, error: expect.stringMatching(/input/i),
+    });
+    expect(await repository.listHumanInputs(runId)).toMatchObject([{ deliveryStatus: HumanInputDeliveryStatus.FAILED }]);
+    expect(await repository.events.replay(runId, 1)).toMatchObject([
+      { type: "run/finished", params: { status: AgentRunStatus.FAILED, exitCode: 0 } },
+    ]);
+    expect(await repository.findDiff(runId)).toBeNull();
+    await waitForStatus(next, TaskStatus.RUNNING);
+    adapter.finish((await repository.findLatestRun(next.id))!.id);
+    await waitForStatus(next, TaskStatus.REVIEW);
+  });
+
   it("returns the persisted failure when an immediate launch cannot start the adapter", async () => {
     const { create, scheduler, repository } = await fixture();
     const task = await create("fail to launch");

@@ -78,19 +78,18 @@ export class RunScheduler {
   }
 
   private async follow(taskId: string, launching: Promise<AgentRun>): Promise<void> {
+    let launchRecorded = false;
     try {
-      let run: AgentRun;
-      try {
-        run = await launching;
-      } catch (error) {
+      const run = await launching.catch(async (error) => {
         await this.repository.recordLaunchError(taskId, error instanceof Error ? error.message : String(error));
-        return;
-      }
-      await this.runs.waitForCompletion(run.id);
+      });
+      launchRecorded = true;
+      if (run) await this.runs.waitForCompletion(run.id);
     } finally {
       await this.serialize(async () => {
         this.slots.delete(taskId);
-        await this.dispatch();
+        // A failed error write leaves the task QUEUED. Retrying here would spin indefinitely.
+        if (launchRecorded) await this.dispatch();
       });
     }
   }

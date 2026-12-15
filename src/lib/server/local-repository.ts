@@ -98,7 +98,7 @@ function asRegisteredProject(project: StoredProject): RegisteredProject {
   };
 }
 
-/** Local JSON storage for the single-user desktop server. Writes are serialized and atomically replaced. */
+/** Versioned task snapshots share a SQLite transaction with run boundary events. */
 export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycleRepository {
   private readonly filePath: string;
   private data: StoredData;
@@ -309,7 +309,7 @@ export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycle
       if (!task || !run || run.status !== AgentRunStatus.RUNNING) throw new Error("Run is not active");
       task.status = transitionTask(task.status, taskStatus);
       task.updatedAt = update.finishedAt.toISOString();
-      Object.assign(run, update, {finishedAt: task.updatedAt});
+      Object.assign(run, update, {finishedAt: task.updatedAt, inputState: RunInputState.IDLE});
       const { status, exitCode, error } = update;
       emit(runId, {type: "run/finished", params: {status, exitCode, error}});
     });
@@ -567,6 +567,7 @@ export class LocalRepository implements ProjectStore, TaskApiStore, RunLifecycle
     for (const run of data.runs) {
       if (run.status !== AgentRunStatus.RUNNING) continue;
       run.status = AgentRunStatus.FAILED;
+      run.inputState = RunInputState.IDLE;
       run.error = restartError;
       run.finishedAt = now;
       interruptedTaskIds.add(run.taskId);

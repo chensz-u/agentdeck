@@ -242,6 +242,7 @@ describe("LocalRepository V2 persistence", () => {
     expect((await repository.listHumanInputs(run.run.id))[0]).toMatchObject({ deliveryStatus: HumanInputDeliveryStatus.DELIVERED, deliveryError: null });
     const restarted = new LocalRepository(join(directory, "data.json"));
     await expect(restarted.findTask(task.id)).resolves.toMatchObject({ status: TaskStatus.FAILED });
+    await expect(restarted.findLatestRun(task.id)).resolves.toMatchObject({ status: AgentRunStatus.FAILED, inputState: RunInputState.IDLE });
     await expect(restarted.listHumanInputs(run.run.id)).resolves.toMatchObject([
       { requestId: "request-1", deliveryStatus: HumanInputDeliveryStatus.DELIVERED },
       { requestId: "request-2", deliveryStatus: HumanInputDeliveryStatus.FAILED },

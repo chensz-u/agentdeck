@@ -35,9 +35,14 @@ export function createRunEventsHandler({ store, bus }: RunEventsHandlerOptions) 
       throw error;
     }
 
-    let unsubscribe: () => void = () => {};
+    let detach: () => void = () => {};
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
+        if (request.signal.aborted) {
+          controller.close();
+          return;
+        }
+        let closed = false;
         let replaying = true;
         let lastSentSequence = after;
         const queued: RunEvent[] = [];
@@ -48,27 +53,38 @@ export function createRunEventsHandler({ store, bus }: RunEventsHandlerOptions) 
           }
         };
 
-        unsubscribe = bus.subscribe(id, (event) => {
+        const unsubscribe = bus.subscribe(id, (event) => {
           if (replaying) {
             queued.push(event);
           } else {
             send(event);
           }
         });
+        const abort = () => {
+          detach();
+          controller.close();
+        };
+        detach = () => {
+          closed = true;
+          request.signal.removeEventListener("abort", abort);
+          unsubscribe();
+        };
+        request.signal.addEventListener("abort", abort, { once: true });
 
         try {
           const replayed = await store.replay(id, after);
+          if (closed) return;
           [...replayed, ...queued]
             .sort((left, right) => left.sequence - right.sequence)
             .forEach(send);
           replaying = false;
         } catch (error) {
-          unsubscribe();
+          detach();
           controller.error(error);
         }
       },
       cancel() {
-        unsubscribe();
+        detach();
       },
     });
 

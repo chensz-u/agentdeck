@@ -87,7 +87,11 @@ export default function TaskDetailClient({ taskId }: { taskId: string }) {
     {detail.run?.error && <p className="form-error run-error" role="alert">运行失败：{detail.run.error}</p>}
     {detail.launchError && <p className="form-error run-error" role="alert">启动失败：{detail.launchError}</p>}
     <div className="task-panels">
-      <div className="task-primary-column"><HumanInputCard taskId={detail.id} requests={detail.humanInputRequests} onSubmitted={load} /><RunOutputPanel events={events} /><DiffViewer changedPaths={detail.review?.changedPaths ?? detail.changedPaths} diff={detail.review?.diff ?? detail.diff} baselineBranch={detail.worktree?.baselineBranch} baselineSha={detail.worktree?.baselineSha} taskBranch={detail.worktree?.taskBranch} commitSummary={detail.review?.commitSummary} /></div>
+      <div className="task-primary-column">
+        {detail.status === TaskStatus.AWAITING_INPUT && <HumanInputCard taskId={detail.id} requests={detail.humanInputRequests} onSubmitted={load} />}
+        <RunOutputPanel events={events} />
+        <DiffViewer changedPaths={detail.review?.changedPaths ?? detail.changedPaths} diff={detail.review?.diff ?? detail.diff} baselineBranch={detail.worktree?.baselineBranch} baselineSha={detail.worktree?.baselineSha} taskBranch={detail.worktree?.taskBranch} commitSummary={detail.review?.commitSummary} />
+      </div>
       <aside className="task-side-column"><HumanAcceptanceCard taskId={detail.id} taskStatus={detail.status} acceptance={detail.summary.acceptance} onChanged={load} /><WorktreeCard worktree={detail.worktree} /><EventFeed events={events} /></aside>
     </div>
   </ConsoleShell>;

@@ -38,7 +38,7 @@ export type RunGitService = {
 
 export type RunHumanInputLifecycle = {
   recordRequest(input: HumanInputRequestRecord): Promise<unknown>;
-  markTerminal(runId: string): Promise<void>;
+  markTerminal(runId: string): Promise<boolean>;
 };
 
 export type RunWorktreeLifecycle = {
@@ -184,7 +184,7 @@ export class RunService {
   }
 
   private async finalize(run: AgentRun, active: ActiveRun, result: CodexRunCompletion): Promise<void> {
-    await this.options.humanInput?.markTerminal(run.id);
+    const unansweredInput = await this.options.humanInput?.markTerminal(run.id);
     const finishedAt = this.now();
     let runStatus = AgentRunStatus.FAILED;
     let taskStatus = TaskStatus.FAILED;
@@ -194,6 +194,8 @@ export class RunService {
       runStatus = AgentRunStatus.CANCELLED;
       taskStatus = TaskStatus.CANCELLED;
       error = null;
+    } else if (unansweredInput) {
+      error ??= "The run ended before the requested human input was delivered.";
     } else if (result.exitCode === 0) {
       try {
         const isolated = active.task.executionMode === ExecutionMode.ISOLATED_WORKTREE;

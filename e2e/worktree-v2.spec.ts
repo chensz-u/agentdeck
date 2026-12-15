@@ -34,6 +34,7 @@ test("runs an isolated worktree through human input, review, lifecycle, and safe
     await expect(page.locator(".task-command-header").getByLabel("AWAITING_INPUT")).toBeVisible();
     await page.getByRole("button", { name: "停止运行" }).click();
     await expect(page.locator(".task-command-header").getByLabel("CANCELLED")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "需要你的确认" })).toBeHidden();
     await page.getByRole("button", { name: "创建重试任务" }).click();
     await page.getByRole("button", { name: "运行任务" }).click();
     await expect(page.locator(".task-command-header").getByLabel("AWAITING_INPUT")).toBeVisible();

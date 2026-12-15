@@ -44,10 +44,10 @@ npm run dev
 | --- | --- |
 | 主分支在任务期间前进，差异从哪里算？ | [工作区服务](src/lib/services/worktree-service.ts)记录起始提交 SHA 和任务分支，审查始终以任务起点为基准。 |
 | 同时提交多个任务会发生什么？ | [调度器](src/lib/services/run-scheduler.ts)默认并发上限为 3，按提交顺序选择工作区可用的任务。共享同一目录的任务串行，隔离工作区可并行。等待人工输入时保留名额，排队期间可以取消。 |
-| 输出如何续传？ | [事件存储](src/lib/services/run-event-store.ts)按运行 ID 和序号索引。浏览器重连时，[SSE 接口](src/lib/services/run-events-sse.ts)从 `Last-Event-ID` 之后补发，再推送实时事件。刷新页面会从头加载。 |
+| 输出如何续传？ | [事件存储](src/lib/services/run-event-store.ts)按运行 ID 和序号索引。浏览器重连时，[SSE 接口](src/lib/services/run-events-sse.ts)从 `Last-Event-ID` 之后补发，再推送实时事件。刷新页面会从头加载。单个订阅者断开或报错时，其他页面仍能收到事件，后续任务照常调度。 |
 | 服务重启后怎么处理？ | 任务状态与开始、结束事件在同一事务中提交。重启后恢复排队任务，把中断的运行标为失败并保留工作区，用户检查后可创建重试任务。 |
 | Codex 启动失败怎么办？ | 优先与 `codex app-server --stdio` 完成 JSON-RPC 握手。启动失败或超时会记录事件，再尝试 `codex exec --json`。后者无法接续交互式回复。 |
-| 等待人工回复时进程退出怎么办？ | [输入服务](src/lib/services/human-input-service.ts)将请求绑定到具体运行。连接丢失后记录失败，隔离任务保留工作区供检查和重试。 |
+| 等待人工回复时进程退出怎么办？ | 如果回复尚未送达，运行会标为失败，即使进程退出码为 0。手动停止则记为取消。页面收起回复表单，隔离任务保留工作区供检查和重试。[查看调度与恢复测试](src/lib/services/run-scheduler.test.ts) |
 | 清理被打断怎么办？ | 重启时核对工作目录与分支。只有两者都已移除才标记清理完成，否则保留恢复记录。 |
 
 ## 数据与运行范围

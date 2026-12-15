@@ -131,7 +131,7 @@ class FakeHumanInput {
   readonly requests: unknown[] = [];
   readonly terminals: string[] = [];
   async recordRequest(input: unknown): Promise<void> { this.requests.push(input); }
-  async markTerminal(runId: string): Promise<void> { this.terminals.push(runId); }
+  async markTerminal(runId: string): Promise<boolean> { this.terminals.push(runId); return false; }
 }
 
 class BlockingHumanInput implements RunHumanInputLifecycle {
@@ -141,10 +141,10 @@ class BlockingHumanInput implements RunHumanInputLifecycle {
 
   async recordRequest(): Promise<void> {}
 
-  markTerminal(runId: string): Promise<void> {
+  markTerminal(runId: string): Promise<boolean> {
     this.terminals.push(runId);
     this.markers.shift()?.();
-    return new Promise((resolve) => this.releases.push(resolve));
+    return new Promise((resolve) => this.releases.push(() => resolve(false)));
   }
 
   waitForTerminals(count: number): Promise<void> {

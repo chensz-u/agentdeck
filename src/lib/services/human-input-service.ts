@@ -85,14 +85,17 @@ export class HumanInputService {
     });
   }
 
-  async markTerminal(runId: string): Promise<void> {
-    await this.serialized(runId, async () => {
+  /** Returns whether the run ended with an unanswered or undelivered request. */
+  async markTerminal(runId: string): Promise<boolean> {
+    return this.serialized(runId, async () => {
       this.terminalRuns.add(runId);
-      const pending = (await this.options.repository.listHumanInputs(runId))
-        .filter((entry) => entry.action === HumanInputAction.REQUEST && entry.deliveryStatus === HumanInputDeliveryStatus.PENDING);
+      const unanswered = (await this.options.repository.listHumanInputs(runId))
+        .filter((entry) => entry.action === HumanInputAction.REQUEST && entry.deliveryStatus !== HumanInputDeliveryStatus.DELIVERED);
+      const pending = unanswered.filter((entry) => entry.deliveryStatus === HumanInputDeliveryStatus.PENDING);
       await Promise.all(pending.map((entry) => this.options.repository.updateHumanInputDelivery(
         runId, entry.requestId, HumanInputDeliveryStatus.FAILED, "Run is no longer active",
       )));
+      return unanswered.length > 0;
     });
   }
 
